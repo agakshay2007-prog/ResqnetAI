@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B1120" />
+    <title>RESQNET AI | Offline Fallback</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #070b14;
+        color: #f1f5f9;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        max-width: 520px;
+        width: 100%;
+        background: #0b1120;
+        border: 1px solid #1e293b;
+        border-radius: 16px;
+        padding: 28px;
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        background: rgba(249, 115, 22, 0.15);
+        color: #fdba74;
+        border: 1px solid rgba(249, 115, 22, 0.4);
+      }
+      h1 {
+        font-size: 20px;
+        margin: 14px 0 8px;
+      }
+      p {
+        font-size: 14px;
+        line-height: 1.55;
+        color: #cbd5e1;
+      }
+      .warn {
+        margin-top: 16px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: rgba(239, 68, 68, 0.12);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        color: #fecaca;
+        font-size: 13px;
+      }
+      .actions {
+        margin-top: 20px;
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      a,
+      button {
+        padding: 10px 16px;
+        border-radius: 8px;
+        border: 1px solid #334155;
+        background: #1e293b;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .primary {
+        background: #2563eb;
+        border-color: #3b82f6;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <span class="badge">OFFLINE MODE</span>
+      <h1>Network Connection Unavailable</h1>
+      <p>
+        RESQNET AI cannot currently reach the server. Any emergency drafts saved locally on this device
+        remain safe in IndexedDB and have <strong>not</strong> been transmitted to emergency administrators yet.
+      </p>
+      <div class="warn">
+        <strong>Life-Safety Warning:</strong> Do not rely on an unsynchronized offline report for immediate
+        emergency assistance. If you are in immediate danger, contact local emergency services (112) directly.
+      </div>
+      <div class="actions">
+        <button class="primary" onclick="window.location.reload()">Retry Connection</button>
+        <a href="/citizen/report">Open Offline Draft Form</a>
+      </div>
+    </main>
+  </body>
+</html>

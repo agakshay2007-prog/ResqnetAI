@@ -2,11 +2,14 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { MapPin, Users, Bot, FilePlus2 } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
+import OfflineDraftsPanel from '../../components/OfflineDraftsPanel';
 import { PriorityBadge, StatusBadge } from '../../components/StatusBadges';
 import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
+import { useNetwork } from '../../context/NetworkContext';
 
 export default function MyRequestsPage() {
+  const { isOnline } = useNetwork();
   const [emergencies, setEmergencies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -43,6 +46,14 @@ export default function MyRequestsPage() {
         </Link>
       }
     >
+      {!isOnline && (
+        <div className="p-3 rounded-lg bg-amber-950/40 border border-amber-500/35 text-xs text-amber-200">
+          Connection unavailable — server emergency history cannot be fetched right now and any previously displayed data may be outdated.
+        </div>
+      )}
+
+      <OfflineDraftsPanel onSynced={loadRequests} />
+
       <ErrorBanner message={error} onRetry={loadRequests} />
       {!loading && emergencies.length > 0 && (
         <div className="flex flex-wrap gap-3 items-center">

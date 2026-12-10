@@ -19,10 +19,14 @@ import {
   Wifi,
   WifiOff,
   Users,
-  UserCog
+  UserCog,
+  Download,
+  RefreshCw,
+  CloudOff
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import { useNetwork } from '../context/NetworkContext';
 import { SimulatedTag } from './StatusBadges';
 
 const NAV_BY_ROLE = {
@@ -54,8 +58,17 @@ const NAV_BY_ROLE = {
 export default function DashboardLayout({ title, subtitle, actions, children }) {
   const { user, logout } = useAuth();
   const { connected } = useSocket() || {};
+  const { networkStatus, pendingSyncCount, installAvailable, triggerInstall, checkHealth } =
+    useNetwork() || {};
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const networkPillStyles = {
+    ONLINE: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300',
+    OFFLINE: 'bg-red-500/15 border-red-500/40 text-red-300',
+    SYNCING: 'bg-blue-500/15 border-blue-500/40 text-blue-300',
+    SYNC_REQUIRED: 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+  };
 
   const navItems = NAV_BY_ROLE[user?.role] || [];
 
@@ -176,16 +189,46 @@ export default function DashboardLayout({ title, subtitle, actions, children }) 
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+            {installAvailable && (
+              <button
+                type="button"
+                onClick={triggerInstall}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300"
+              >
+                <Download className="w-3 h-3" /> Install App
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={checkHealth}
+              title="Check backend connectivity"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ${
+                networkPillStyles[networkStatus] || networkPillStyles.ONLINE
+              }`}
+            >
+              {networkStatus === 'OFFLINE' ? (
+                <CloudOff className="w-3 h-3" />
+              ) : networkStatus === 'SYNCING' ? (
+                <RefreshCw className="w-3 h-3 animate-spin" />
+              ) : (
+                <Wifi className="w-3 h-3" />
+              )}
+              <span>
+                {networkStatus === 'SYNC_REQUIRED'
+                  ? `SYNC REQUIRED (${pendingSyncCount})`
+                  : networkStatus || 'ONLINE'}
+              </span>
+            </button>
             <div
-              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] border ${
+              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] border ${
                 connected
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                   : 'bg-slate-800 border-slate-700 text-slate-400'
               }`}
             >
               {connected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-              {connected ? 'Live Stream' : 'Connecting'}
+              {connected ? 'Live Stream' : 'Stream Offline'}
             </div>
             {actions}
           </div>

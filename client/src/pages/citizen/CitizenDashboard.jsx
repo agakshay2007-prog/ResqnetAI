@@ -2,13 +2,16 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Truck, Bell, FilePlus2, ArrowRight, MapPin } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
+import OfflineDraftsPanel from '../../components/OfflineDraftsPanel';
 import { PriorityBadge, StatusBadge } from '../../components/StatusBadges';
 import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useSocket } from '../../context/SocketContext';
+import { useNetwork } from '../../context/NetworkContext';
 
 export default function CitizenDashboard() {
   const { socket } = useSocket() || {};
+  const { isOnline } = useNetwork();
   const [emergencies, setEmergencies] = useState([]);
   const [deliveries, setDeliveries] = useState([]);
   const [notifications, setNotifications] = useState([]);
@@ -85,6 +88,14 @@ export default function CitizenDashboard() {
           <div className="text-2xl font-bold text-blue-300 mt-1">{notifications.length}</div>
         </div>
       </div>
+
+      {!isOnline && (
+        <div className="p-3 rounded-lg bg-amber-950/40 border border-amber-500/35 text-xs text-amber-200">
+          You are offline or the backend is unreachable. Server dashboard metrics below cannot refresh until connectivity is restored.
+        </div>
+      )}
+
+      <OfflineDraftsPanel onSynced={loadData} compact />
 
       <ErrorBanner message={error} onRetry={loadData} />
       {loading ? (

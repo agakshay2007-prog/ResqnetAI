@@ -1011,3 +1011,131 @@ test('29. Unauthorized location access blocks other citizens and public health e
   assert.equal(healthJson.includes('latitude'), false);
   assert.equal(healthJson.includes('12.845'), false);
 });
+
+test('30. Emergency idempotency rejects malformed keys and deduplicates repeated offline syncs', async () => {
+  const invalidRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Invalid Key Test',
+      description: 'Testing idempotency key validation.',
+      category: 'Flood',
+      locationName: 'Electronic City',
+      affectedPeople: 4,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+      contactInfo: '+91-98450-11223',
+      idempotencyKey: 'bad key!'
+    });
+  assert.equal(invalidRes.status, 400);
+
+  const key = `idem_sync_repeat_${Date.now()}`;
+  const payload = {
+    title: 'Offline Flood Queue Sync Report',
+    description: 'Submitted after network recovery with stable idempotencyKey.',
+    category: 'Flood',
+    severity: 'HIGH',
+    locationName: 'Electronic City',
+    latitude: 12.8455,
+    longitude: 77.661,
+    locationSource: 'MAP_SELECTION',
+    affectedPeople: 12,
+    requiredSupplies: [{ item: 'Drinking Water', quantity: 24, unit: 'liters' }],
+    contactInfo: '+91-98450-11223',
+    idempotencyKey: key
+  };
+
+  const first = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send(payload);
+  assert.equal(first.status, 201);
+  assert.equal(first.body.deduplicated, false);
+
+  const second = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send(payload);
+  assert.equal(second.status, 200);
+  assert.equal(second.body.deduplicated, true);
+  assert.equal(second.body.emergency._id, first.body.emergency._id);
+
+  const count = await Emergency.countDocuments({ clientRequestId: key });
+  assert.equal(count, 1);
+
+  // Full 5-agent coordination compatibility check on idempotent emergency
+  const coord = await request(app)
+    .post(`/api/agents/coordinate/${first.body.emergency._id}`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(coord.status, 200);
+  assert.equal(coord.body.success, true);
+  assert.ok(coord.body.reliefOrder);
+});
+
+test('31. Concurrent duplicate POST /api/emergencies requests create only one Emergency', async () => {
+  const key = `idem_concurrent_${Date.now()}`;
+  const payload = {
+    title: 'Concurrent Sync Flood Alert',
+    description: 'Two parallel sync calls with the exact same idempotencyKey.',
+    category: 'Flood',
+    locationName: 'Bommanahalli',
+    affectedPeople: 6,
+    requiredSupplies: [{ item: 'Food Packets', quantity: 6, unit: 'packets' }],
+    contactInfo: '+91-98450-22222',
+    idempotencyKey: key
+  };
+
+  const [r1, r2] = await Promise.all([
+    request(app).post('/api/emergencies').set('Authorization', `Bearer ${citizenToken}`).send(payload),
+    request(app).post('/api/emergencies').set('Authorization', `Bearer ${citizenToken}`).send(payload)
+  ]);
+
+  const statuses = [r1.status, r2.status].sort();
+  assert.deepEqual(statuses, [200, 201]);
+  assert.equal(r1.body.emergency._id, r2.body.emergency._id);
+
+  const total = await Emergency.countDocuments({ clientRequestId: key });
+  assert.equal(total, 1);
+});
+
+test('32. Idempotency keys are strictly scoped per authenticated citizen user', async () => {
+  const sharedKey = `idem_shared_${Date.now()}`;
+  const otherReg = await request(app).post('/api/auth/register').send({
+    name: 'Isolated Citizen',
+    email: `isolated_${Date.now()}@resqnet.ai`,
+    password: 'Password@123',
+    location: 'HSR Layout'
+  });
+  assert.equal(otherReg.status, 201);
+  const isolatedToken = otherReg.body.token;
+
+  const em1 = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Citizen 1 Isolated Key Emergency',
+      description: 'Owned by first citizen.',
+      category: 'Fire',
+      locationName: 'Electronic City',
+      affectedPeople: 3,
+      requiredSupplies: [{ item: 'First Aid Kits', quantity: 3, unit: 'kits' }],
+      contactInfo: '+91-98450-33333',
+      idempotencyKey: sharedKey
+    });
+  assert.equal(em1.status, 201);
+
+  const em2 = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${isolatedToken}`)
+    .send({
+      title: 'Citizen 2 Isolated Key Emergency',
+      description: 'Same key owned by different user creates its own emergency.',
+      category: 'Fire',
+      locationName: 'HSR Layout',
+      affectedPeople: 4,
+      requiredSupplies: [{ item: 'First Aid Kits', quantity: 4, unit: 'kits' }],
+      contactInfo: '+91-98450-44444',
+      idempotencyKey: sharedKey
+    });
+  assert.equal(em2.status, 201);
+  assert.notEqual(em1.body.emergency._id, em2.body.emergency._id);
+});

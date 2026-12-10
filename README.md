@@ -106,8 +106,9 @@ DELIVERY TRACKING --> DELIVERED (Vehicle Released) or FAILED (Vehicle Released /
 ## Features & User Roles
 
 ### 1. Citizen (`CITIZEN`)
-- Registration, JWT login, and profile/password management (`/profile`).
-- Emergency reporting with category selection, simulated Bengaluru coordinates, affected count, and supply quantities.
+- Registration, JWT login, profile/password management (`/profile`), and resilient offline session preservation on page refresh when the backend is temporarily unreachable.
+- Emergency reporting with category selection, GPS detection / interactive map coordinate pin, simulated Bengaluru zones, affected count, and supply quantities.
+- **PWA & Offline-First Emergency Drafting:** Installable Progressive Web App (`manifest.webmanifest`, service worker `/sw.js`, `offline.html` fallback), `ONLINE` / `OFFLINE` / `SYNCING` / `SYNC REQUIRED` status indicator combining `navigator.onLine` + `GET /api/health` checks, per-user isolated IndexedDB draft queue (`DRAFT`, `PENDING_SYNC`, `SYNCING`, `SUBMITTED`, `SYNC_FAILED`), edit/delete/manual retry, life-safety `112` warning banner, and explicit confirmation modal before transmitting queued reports.
 - Searchable & filterable emergency request history, AI triage visibility, live delivery map/progress tracking, and notifications.
 
 ### 2. Administrator (`ADMIN`)
@@ -194,7 +195,7 @@ VITE_SOCKET_URL=http://localhost:5000
 
 - **Health:** `GET /api/health`
 - **Auth & Profile:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/auth/me`, `GET /api/auth/users` (Admin), `PATCH /api/auth/users/:id` (Admin)
-- **Emergencies:** `POST /api/emergencies` (supports `coordinates`, `latitude`, `longitude`, `locationSource`, `locationAccuracy`), `GET /api/emergencies`, `GET /api/emergencies/:id`, `PATCH /api/emergencies/:id/status` (Admin)
+- **Emergencies:** `POST /api/emergencies` (supports `coordinates`, `latitude`, `longitude`, `locationSource`, `locationAccuracy`, and user-scoped `idempotencyKey` / `Idempotency-Key` deduplication), `GET /api/emergencies`, `GET /api/emergencies/:id`, `PATCH /api/emergencies/:id/status` (Admin)
 - **Warehouses:** `POST /api/warehouses` (Admin), `GET /api/warehouses`, `GET /api/warehouses/nearby?lat=...&lng=...`, `PATCH /api/warehouses/:id` (Admin, including coordinate updates)
 - **Inventory & Transactions:** `GET /api/inventory`, `GET /api/inventory/transactions` (Admin/Warehouse Mgr), `POST /api/inventory` (Admin/Warehouse Mgr), `PATCH /api/inventory/:id` (Admin/Warehouse Mgr), `DELETE /api/inventory/:id` (Admin/Warehouse Mgr)
 - **Vehicles:** `POST /api/vehicles` (Admin), `GET /api/vehicles`, `PATCH /api/vehicles/:id` (Admin)
@@ -206,9 +207,15 @@ VITE_SOCKET_URL=http://localhost:5000
 
 ## Testing Instructions
 
-Run the complete backend integration, concurrency, security, and Socket.IO test suite:
+Run the complete backend integration, concurrency, idempotency, security, and Socket.IO test suite:
 ```bash
 cd server
+npm test
+```
+
+Run the frontend unit tests (geospatial utilities, PWA manifest/SW checks, network state derivation, and IndexedDB offline sync):
+```bash
+cd client
 npm test
 ```
 
@@ -241,9 +248,11 @@ npm run build
 ## Limitations & Future Improvements
 
 ### Known Limitations
-- **Simulated Operational Data:** Emergency coordinates, Bengaluru road conditions, and vehicle positions are simulated for hackathon demonstration.
+- **Simulated Operational Data:** Seeded emergency coordinates, Bengaluru road conditions, and delivery ETAs are simulated for hackathon demonstration; real device GPS is used only when explicitly requested by the user.
 - **Process-Local Road State:** Simulated corridor toggles (`PATCH /api/agents/road-conditions`) live in backend process memory and reset on server restart.
-- **Unverified Live Azure Cosmos DB Execution:** Code, indexes, `retryWrites: false`, and query patterns are prepared for Azure Cosmos DB for MongoDB API, but live Azure connectivity has not yet been tested without provisioned credentials.
+- **Offline Transmission Guarantee:** Offline reports saved in IndexedDB remain strictly on the user's device until connectivity is restored and the user confirms synchronization. Unsynchronized reports do **not** notify emergency administrators or dispatchers; in life-threatening emergencies, citizens are warned to contact `112` directly.
+- **Service Worker Scope:** `/sw.js` caches only the static app shell (`manifest.webmanifest`, icons, JS/CSS bundles, and `offline.html`) and intentionally bypasses `/api/*`, `/socket.io/*`, and any requests carrying `Authorization` headers. Live server dashboards require network connectivity.
+- **Unverified Live Azure Cosmos DB Execution:** Code, single-field sparse unique indexes, `retryWrites: false`, and query patterns are prepared for Azure Cosmos DB for MongoDB API, but live Azure connectivity has not yet been tested without provisioned credentials.
 
 ### Future Improvements
 - Persist simulated/external road corridor conditions in MongoDB/Redis and integrate authorized civic weather/traffic webhooks.

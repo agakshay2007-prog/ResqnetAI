@@ -24,11 +24,18 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const message = error.response?.data?.message || error.message || 'Request failed';
+    const err = new Error(message);
+    err.status = error.response?.status;
+    err.isNetworkError = !error.response;
+
     if (error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) {
       localStorage.removeItem('resqnet_token');
       window.dispatchEvent(new CustomEvent('resqnet:unauthorized'));
+    } else if (!error.response) {
+      window.dispatchEvent(new CustomEvent('resqnet:network-error'));
     }
-    return Promise.reject(new Error(message));
+
+    return Promise.reject(err);
   }
 );
 

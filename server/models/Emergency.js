@@ -128,6 +128,18 @@ const emergencySchema = new mongoose.Schema(
       required: true,
       index: true
     },
+    clientRequestId: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      default: undefined
+    },
+    idempotencyCompositeKey: {
+      type: String,
+      trim: true,
+      maxlength: 160,
+      default: undefined
+    },
     aiAnalysis: {
       detectedCategory: String,
       computedSeverity: String,
@@ -157,5 +169,6 @@ emergencySchema.pre('validate', function (next) {
 });
 
 emergencySchema.index({ createdAt: -1 });
+emergencySchema.index({ idempotencyCompositeKey: 1 }, { unique: true, sparse: true });
 
 export default mongoose.model('Emergency', emergencySchema);

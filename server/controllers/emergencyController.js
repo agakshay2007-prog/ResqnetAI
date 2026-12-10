@@ -8,6 +8,7 @@ import { emitToRooms } from '../utils/realtime.js';
 import { runEmergencyDetectionAgent } from '../agents/emergencyDetectionAgent.js';
 
 export async function createEmergency(req, res, next) {
+  let idempotencyKey;
   try {
     const {
       title,
@@ -25,6 +26,32 @@ export async function createEmergency(req, res, next) {
       contactInfo
     } = req.body;
 
+    const rawKey = req.body.idempotencyKey || req.headers['idempotency-key'];
+    if (rawKey !== undefined && rawKey !== null && String(rawKey).trim() !== '') {
+      const cleaned = String(rawKey).trim();
+      if (!/^[a-zA-Z0-9_-]{8,100}$/.test(cleaned)) {
+        return res.status(400).json({
+          message: 'Invalid idempotencyKey format. Must be 8-100 alphanumeric, hyphen, or underscore characters.'
+        });
+      }
+      idempotencyKey = cleaned;
+    }
+
+    const idempotencyCompositeKey = idempotencyKey
+      ? `${req.user._id.toString()}:${idempotencyKey}`
+      : undefined;
+
+    // Scoped idempotency check per authenticated user (prevents cross-user leakage or duplicate submissions)
+    if (idempotencyCompositeKey) {
+      const existing = await Emergency.findOne({
+        idempotencyCompositeKey
+      }).populate('reportedBy', 'name email phone');
+
+      if (existing) {
+        return res.status(200).json({ emergency: existing, deduplicated: true });
+      }
+    }
+
     const locationData = resolveEmergencyLocation({
       locationName,
       coordinates,
@@ -40,7 +67,7 @@ export async function createEmergency(req, res, next) {
       unit: s.unit || SUPPLY_UNITS[s.item] || 'units'
     }));
 
-    const emergency = await Emergency.create({
+    const createPayload = {
       title,
       description,
       category,
@@ -54,7 +81,13 @@ export async function createEmergency(req, res, next) {
       reportedBy: req.user._id,
       status: 'PENDING',
       isSimulated: locationData.locationSource === 'SEEDED'
-    });
+    };
+    if (idempotencyCompositeKey) {
+      createPayload.clientRequestId = idempotencyKey;
+      createPayload.idempotencyCompositeKey = idempotencyCompositeKey;
+    }
+
+    const emergency = await Emergency.create(createPayload);
 
     // Run lightweight triage detection on submission so initial priority reflects risk
     const detection = await runEmergencyDetectionAgent(emergency);
@@ -87,8 +120,17 @@ export async function createEmergency(req, res, next) {
       populated
     );
 
-    res.status(201).json({ emergency: populated });
+    res.status(201).json({ emergency: populated, deduplicated: false });
   } catch (err) {
+    // Handle concurrent duplicate insert race cleanly via unique idempotencyCompositeKey
+    if (err?.code === 11000 && idempotencyKey) {
+      const winner = await Emergency.findOne({
+        idempotencyCompositeKey: `${req.user._id.toString()}:${idempotencyKey}`
+      }).populate('reportedBy', 'name email phone');
+      if (winner) {
+        return res.status(200).json({ emergency: winner, deduplicated: true });
+      }
+    }
     next(err);
   }
 }

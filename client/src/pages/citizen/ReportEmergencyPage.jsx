@@ -1,12 +1,19 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Send, Plus, Trash2, MapPin, Crosshair, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Send, Plus, Trash2, MapPin, Crosshair, AlertCircle, Save, WifiOff, PhoneCall } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import LocationPickerMap from '../../components/LocationPickerMap';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { useNetwork } from '../../context/NetworkContext';
 import { isValidLatLng, mapGeolocationError } from '../../utils/geo';
+import {
+  OFFLINE_STATUSES,
+  getOfflineEmergency,
+  saveOfflineEmergency,
+  updateOfflineRecordStatus
+} from '../../utils/offlineDb';
 
 const CATEGORIES = [
   'Flood',
@@ -42,8 +49,16 @@ const SUPPLY_OPTIONS = [
 
 export default function ReportEmergencyPage() {
   const { user } = useAuth();
+  const { isOnline, refreshDrafts } = useNetwork();
   const { addToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const draftIdParam = searchParams.get('draftId');
+  const idempotencyRef = useRef(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `idem_${crypto.randomUUID().replace(/-/g, '')}`
+      : `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
 
   const [form, setForm] = useState({
     title: '',
@@ -71,6 +86,50 @@ export default function ReportEmergencyPage() {
   ]);
 
   const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [editingDraftId, setEditingDraftId] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadDraft = async () => {
+      if (!draftIdParam || !user?._id) return;
+      const draft = await getOfflineEmergency(user._id, draftIdParam);
+      if (!active) return;
+      if (!draft) {
+        addToast('Offline draft not found for your account.', 'warning');
+        return;
+      }
+      setEditingDraftId(draft.localId);
+      if (draft.idempotencyKey) {
+        idempotencyRef.current = draft.idempotencyKey;
+      }
+      setForm({
+        title: draft.title || '',
+        description: draft.description || '',
+        category: draft.category || 'Flood',
+        severity: draft.severity || 'HIGH',
+        locationName: draft.locationName || 'Electronic City',
+        affectedPeople: draft.affectedPeople || 1,
+        contactInfo: draft.contactInfo || user?.phone || '+91-98450-11223'
+      });
+      if (isValidLatLng(draft.latitude, draft.longitude)) {
+        setLocationState({
+          latitude: draft.latitude,
+          longitude: draft.longitude,
+          locationSource: draft.locationSource || 'MANUAL',
+          locationAccuracy: draft.locationAccuracy ?? null,
+          confirmed: true
+        });
+      }
+      if (Array.isArray(draft.requiredSupplies) && draft.requiredSupplies.length > 0) {
+        setSupplies(draft.requiredSupplies);
+      }
+    };
+    loadDraft();
+    return () => {
+      active = false;
+    };
+  }, [draftIdParam, user?._id, user?.phone, addToast]);
 
   const handleZoneChange = (zone) => {
     setForm((f) => ({ ...f, locationName: zone }));
@@ -192,8 +251,67 @@ export default function ReportEmergencyPage() {
     setSupplies([{ item: 'Medical Kits', quantity: 5000, unit: 'kits' }]);
   };
 
+  const buildReportPayload = () => {
+    const lat = Number(locationState.latitude);
+    const lng = Number(locationState.longitude);
+    const hasCoords = isValidLatLng(lat, lng);
+    return {
+      ...form,
+      coordinates: hasCoords ? { lat, lng } : undefined,
+      latitude: hasCoords ? lat : undefined,
+      longitude: hasCoords ? lng : undefined,
+      locationSource: locationState.locationSource,
+      locationAccuracy: locationState.locationAccuracy,
+      requiredSupplies: supplies
+    };
+  };
+
+  const handleSaveOffline = async (targetStatus) => {
+    if (!user?._id) {
+      addToast('Sign in required before saving offline reports.', 'error');
+      return;
+    }
+    if (
+      targetStatus === OFFLINE_STATUSES.PENDING_SYNC &&
+      !isValidLatLng(locationState.latitude, locationState.longitude)
+    ) {
+      addToast('Please provide valid Latitude (-90..90) and Longitude (-180..180).', 'error');
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const saved = await saveOfflineEmergency({
+        userId: user._id,
+        userEmail: user.email,
+        existingLocalId: editingDraftId,
+        payload: buildReportPayload(),
+        status: targetStatus
+      });
+      setEditingDraftId(saved.localId);
+      idempotencyRef.current = saved.idempotencyKey;
+      await refreshDrafts();
+      if (targetStatus === OFFLINE_STATUSES.PENDING_SYNC) {
+        addToast(
+          'Emergency report queued locally (PENDING_SYNC). It has NOT reached administrators yet — confirm sync once online.',
+          'warning'
+        );
+        navigate('/citizen/requests');
+      } else {
+        addToast('Incomplete emergency draft saved locally in IndexedDB.', 'success');
+      }
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!isOnline) {
+      await handleSaveOffline(OFFLINE_STATUSES.PENDING_SYNC);
+      return;
+    }
     if (!isValidLatLng(locationState.latitude, locationState.longitude)) {
       addToast('Please provide valid Latitude (-90..90) and Longitude (-180..180).', 'error');
       return;
@@ -201,23 +319,45 @@ export default function ReportEmergencyPage() {
 
     setSubmitting(true);
     try {
-      const lat = Number(locationState.latitude);
-      const lng = Number(locationState.longitude);
       const { data } = await api.post('/emergencies', {
-        ...form,
-        coordinates: { lat, lng },
-        latitude: lat,
-        longitude: lng,
-        locationSource: locationState.locationSource,
-        locationAccuracy: locationState.locationAccuracy,
-        requiredSupplies: supplies
+        ...buildReportPayload(),
+        idempotencyKey: idempotencyRef.current
       });
+      if (editingDraftId && user?._id) {
+        await updateOfflineRecordStatus(user._id, editingDraftId, {
+          status: OFFLINE_STATUSES.SUBMITTED,
+          lastError: null,
+          serverEmergencyId: data.emergency._id,
+          syncedAt: new Date().toISOString()
+        });
+        await refreshDrafts();
+      }
       addToast(
         `Emergency reported! AI Detection classified priority as ${data.emergency.priority}`,
         'success'
       );
       navigate('/citizen/requests');
     } catch (err) {
+      if (err.isNetworkError && user?._id) {
+        try {
+          await saveOfflineEmergency({
+            userId: user._id,
+            userEmail: user.email,
+            existingLocalId: editingDraftId,
+            payload: buildReportPayload(),
+            status: OFFLINE_STATUSES.PENDING_SYNC
+          });
+          await refreshDrafts();
+          addToast(
+            'Connection dropped! Saved report safely to your offline queue (NOT yet sent to server).',
+            'warning'
+          );
+          navigate('/citizen/requests');
+          return;
+        } catch (offlineErr) {
+          addToast(offlineErr.message, 'error');
+        }
+      }
       addToast(err.message, 'error');
     } finally {
       setSubmitting(false);
@@ -251,6 +391,27 @@ export default function ReportEmergencyPage() {
         onSubmit={handleSubmit}
         className="max-w-3xl bg-[#0B1120] border border-slate-800 rounded-xl p-6 space-y-5"
       >
+        {!isOnline && (
+          <div className="p-3.5 rounded-lg bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 space-y-1.5">
+            <div className="font-semibold flex items-center gap-2 text-amber-100">
+              <WifiOff className="w-4 h-4 text-amber-400" />
+              Offline Drafting Mode Active — Local Zone Coordinates Cached
+            </div>
+            <p className="text-amber-200/90 leading-relaxed">
+              Your report and coordinates can be saved safely in this browser&apos;s IndexedDB queue.
+              Offline reports have <strong className="underline">NOT reached emergency administrators</strong> yet.
+            </p>
+            <div className="flex items-center gap-1.5 text-red-200 font-medium pt-0.5">
+              <PhoneCall className="w-3.5 h-3.5 text-red-400" />
+              If life is in immediate danger, do not wait for internet sync — call 112 directly.
+            </div>
+          </div>
+        )}
+        {editingDraftId && (
+          <div className="px-3 py-2 rounded-lg bg-blue-950/40 border border-blue-500/35 text-xs text-blue-200">
+            Editing locally saved draft <span className="font-mono">{editingDraftId}</span>
+          </div>
+        )}
         <div className="grid sm:grid-cols-2 gap-4">
           <div className="sm:col-span-2">
             <label className="block text-xs font-medium text-slate-300 mb-1.5">Emergency Title</label>
@@ -445,14 +606,32 @@ export default function ReportEmergencyPage() {
           </div>
         </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
-        >
-          <Send className="w-4 h-4" />
-          {submitting ? 'Submitting to AI Detection...' : 'Submit Emergency Request'}
-        </button>
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button
+            type="submit"
+            disabled={submitting || savingDraft}
+            className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg disabled:opacity-50 text-white text-sm font-semibold transition-colors ${
+              isOnline ? 'bg-orange-600 hover:bg-orange-500' : 'bg-amber-600 hover:bg-amber-500'
+            }`}
+          >
+            {isOnline ? <Send className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+            {submitting || savingDraft
+              ? 'Processing...'
+              : isOnline
+                ? 'Submit Emergency Request'
+                : 'Queue Offline (Pending Sync)'}
+          </button>
+
+          <button
+            type="button"
+            disabled={submitting || savingDraft}
+            onClick={() => handleSaveOffline(OFFLINE_STATUSES.DRAFT)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 text-slate-200 text-xs font-semibold transition-colors"
+          >
+            <Save className="w-4 h-4 text-cyan-400" />
+            Save Incomplete Draft
+          </button>
+        </div>
       </form>
     </DashboardLayout>
   );
