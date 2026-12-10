@@ -100,6 +100,20 @@ export default function ReportEmergencyPage() {
     ]);
   };
 
+  const fillShortfallPreset = () => {
+    setForm({
+      title: 'Sarjapur Major Medical Surge — Stock Shortfall Simulation',
+      description:
+        'Simulated mass-casualty drill requiring 5,000 Medical Kits exceeding current warehouse inventory to demonstrate Supply Management Agent failure handling.',
+      category: 'Medical Emergency',
+      severity: 'CRITICAL',
+      locationName: 'Sarjapur',
+      affectedPeople: 250,
+      contactInfo: user?.phone || '+91-98450-11223'
+    });
+    setSupplies([{ item: 'Medical Kits', quantity: 5000, unit: 'kits' }]);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
@@ -127,13 +141,22 @@ export default function ReportEmergencyPage() {
       title="Report Emergency"
       subtitle="Submit a disaster relief request for immediate AI triage and dispatch"
       actions={
-        <button
-          type="button"
-          onClick={fillElectronicCityPreset}
-          className="px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-xs font-medium hover:bg-cyan-500/25"
-        >
-          Fill Electronic City Flood Demo
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={fillElectronicCityPreset}
+            className="px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-xs font-medium hover:bg-cyan-500/25"
+          >
+            Fill Electronic City Flood Demo
+          </button>
+          <button
+            type="button"
+            onClick={fillShortfallPreset}
+            className="px-3 py-1.5 rounded-lg bg-orange-500/15 border border-orange-500/35 text-orange-300 text-xs font-medium hover:bg-orange-500/25"
+          >
+            Simulate Stock Shortfall
+          </button>
+        </div>
       }
     >
       <form

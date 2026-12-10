@@ -2,29 +2,53 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Bot, Clock, SlidersHorizontal } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { StatusBadge, SimulatedTag } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
+import { useSocket } from '../../context/SocketContext';
 
 export default function AdminAgentsPage() {
   const { addToast } = useToast();
+  const { socket } = useSocket() || {};
   const [agents, setAgents] = useState([]);
   const [logs, setLogs] = useState([]);
   const [roads, setRoads] = useState({});
   const [agentFilter, setAgentFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const [statusRes, logsRes] = await Promise.all([
-      api.get('/agents/status'),
-      api.get('/agents/logs', { params: agentFilter ? { agentName: agentFilter } : {} })
-    ]);
-    setAgents(statusRes.data.agents || []);
-    setRoads(statusRes.data.roadConditions?.corridors || {});
-    setLogs(logsRes.data.logs || []);
+    setError('');
+    try {
+      const [statusRes, logsRes] = await Promise.all([
+        api.get('/agents/status'),
+        api.get('/agents/logs', { params: agentFilter ? { agentName: agentFilter } : {} })
+      ]);
+      setAgents(statusRes.data.agents || []);
+      setRoads(statusRes.data.roadConditions?.corridors || {});
+      setLogs(logsRes.data.logs || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, [agentFilter]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('workflow:completed', load);
+    socket.on('workflow:failed', load);
+    socket.on('roads:updated', load);
+    return () => {
+      socket.off('workflow:completed', load);
+      socket.off('workflow:failed', load);
+      socket.off('roads:updated', load);
+    };
+  }, [socket, load]);
 
   const updateRoad = async (corridor, condition) => {
     try {
@@ -41,8 +65,13 @@ export default function AdminAgentsPage() {
       title="AI Agent Swarm & Execution Logs"
       subtitle="Inspect all five autonomous agents, simulated Bengaluru road conditions & decision logs"
     >
-      {/* 5 Agents Cards */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading AI agent swarm status and logs..." />
+      ) : (
+        <>
+          {/* 5 Agents Cards */}
+          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {agents.map((ag) => (
           <div key={ag.agentName} className="rounded-xl bg-[#0B1120] border border-slate-800 p-4 space-y-2">
             <div className="flex items-center justify-between">
@@ -117,27 +146,35 @@ export default function AdminAgentsPage() {
         </div>
 
         <div className="divide-y divide-slate-800/80 max-h-[520px] overflow-y-auto">
-          {logs.map((log) => (
-            <div key={log._id} className="p-4 space-y-1.5 hover:bg-slate-900/40">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] text-slate-500">{log.workflowRunId}</span>
-                  <span className="font-semibold text-xs text-white">{log.agentName}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400">
-                    <Clock className="w-3 h-3" /> {log.executionTimeMs}ms
-                  </span>
-                  <StatusBadge status={log.status} />
-                </div>
-              </div>
-              <div className="text-xs text-slate-400">Input: {log.inputSummary}</div>
-              <div className="text-xs text-cyan-300">Decision: {log.decision}</div>
-              {log.errorMessage && <div className="text-xs text-red-400">Error: {log.errorMessage}</div>}
+          {logs.length === 0 ? (
+            <div className="p-6">
+              <EmptyBlock title="No Agent Logs Found" description="Run AI Coordination on a pending emergency to record execution logs." />
             </div>
-          ))}
+          ) : (
+            logs.map((log) => (
+              <div key={log._id} className="p-4 space-y-1.5 hover:bg-slate-900/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-slate-500">{log.workflowRunId}</span>
+                    <span className="font-semibold text-xs text-white">{log.agentName}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400">
+                      <Clock className="w-3 h-3" /> {log.executionTimeMs}ms
+                    </span>
+                    <StatusBadge status={log.status} />
+                  </div>
+                </div>
+                <div className="text-xs text-slate-400">Input: {log.inputSummary}</div>
+                <div className="text-xs text-cyan-300">Decision: {log.decision}</div>
+                {log.errorMessage && <div className="text-xs text-red-400">Error: {log.errorMessage}</div>}
+              </div>
+            ))
+          )}
         </div>
       </div>
+        </>
+      )}
     </DashboardLayout>
   );
 }

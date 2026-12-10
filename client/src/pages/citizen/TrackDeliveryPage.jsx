@@ -3,6 +3,7 @@ import { Truck, Warehouse, Clock, CheckCircle2, Route } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import BengaluruMap from '../../components/BengaluruMap';
 import { StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useSocket } from '../../context/SocketContext';
 
@@ -12,12 +13,18 @@ export default function TrackDeliveryPage() {
   const { socket } = useSocket() || {};
   const [deliveries, setDeliveries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const loadDeliveries = useCallback(() => {
-    api
-      .get('/deliveries')
-      .then((res) => setDeliveries(res.data.deliveries || []))
-      .finally(() => setLoading(false));
+  const loadDeliveries = useCallback(async () => {
+    setError('');
+    try {
+      const res = await api.get('/deliveries');
+      setDeliveries(res.data.deliveries || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -52,12 +59,14 @@ export default function TrackDeliveryPage() {
         heightClass="h-[320px]"
       />
 
+      <ErrorBanner message={error} onRetry={loadDeliveries} />
       {loading ? (
-        <div className="text-sm text-slate-400">Loading deliveries...</div>
+        <LoadingBlock label="Loading relief deliveries..." />
       ) : deliveries.length === 0 ? (
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-8 text-center text-sm text-slate-400">
-          No relief deliveries have been allocated to your requests yet.
-        </div>
+        <EmptyBlock
+          title="No Relief Deliveries Assigned Yet"
+          description="Once an emergency administrator runs AI Coordination on your request, live route and vehicle tracking will appear here."
+        />
       ) : (
         <div className="space-y-4">
           {deliveries.map((d) => {

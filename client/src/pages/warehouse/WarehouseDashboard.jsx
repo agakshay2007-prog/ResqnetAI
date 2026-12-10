@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Warehouse, Package, Truck, AlertTriangle } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
@@ -12,11 +13,20 @@ export default function WarehouseDashboard() {
   const { socket } = useSocket() || {};
   const [inventory, setInventory] = useState([]);
   const [deliveries, setDeliveries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const [invRes, delRes] = await Promise.all([api.get('/inventory'), api.get('/deliveries')]);
-    setInventory(invRes.data.inventory || []);
-    setDeliveries(delRes.data.deliveries || []);
+    setError('');
+    try {
+      const [invRes, delRes] = await Promise.all([api.get('/inventory'), api.get('/deliveries')]);
+      setInventory(invRes.data.inventory || []);
+      setDeliveries(delRes.data.deliveries || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -56,6 +66,11 @@ export default function WarehouseDashboard() {
         </Link>
       }
     >
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading warehouse hub..." />
+      ) : (
+        <>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-4">
           <div className="text-xs text-slate-400">Assigned Hub</div>
@@ -142,6 +157,8 @@ export default function WarehouseDashboard() {
           )}
         </div>
       </div>
+        </>
+      )}
     </DashboardLayout>
   );
 }

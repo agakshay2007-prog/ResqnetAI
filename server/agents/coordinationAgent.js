@@ -36,21 +36,28 @@ export async function runCoordinationWorkflow({ emergencyId, triggeredByUser, io
   const workflowStartedAt = Date.now();
   const workflowRunId = `WF-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-  const emergency = await Emergency.findById(emergencyId);
-  if (!emergency) {
-    const err = new Error('Emergency request not found.');
-    err.statusCode = 404;
-    throw err;
-  }
+  const emergency = await Emergency.findOneAndUpdate(
+    { _id: emergencyId, status: { $in: ['PENDING', 'APPROVED', 'FAILED'] } },
+    { $set: { status: 'ANALYZING' } },
+    { new: true }
+  );
 
-  if (['ALLOCATED', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED'].includes(emergency.status)) {
-    const existingOrder = await ReliefOrder.findOne({ emergency: emergency._id })
-      .populate('warehouse vehicle');
-    if (existingOrder) {
-      const err = new Error(`Emergency already has an active relief order (${existingOrder.orderNumber}).`);
-      err.statusCode = 409;
+  if (!emergency) {
+    const existing = await Emergency.findById(emergencyId).lean();
+    if (!existing) {
+      const err = new Error('Emergency request not found.');
+      err.statusCode = 404;
       throw err;
     }
+    const existingOrder = await ReliefOrder.findOne({ emergency: existing._id })
+      .populate('warehouse vehicle');
+    const err = new Error(
+      existingOrder
+        ? `Emergency already has an active relief order (${existingOrder.orderNumber}).`
+        : `Emergency is currently in "${existing.status}" state and cannot be re-coordinated.`
+    );
+    err.statusCode = 409;
+    throw err;
   }
 
   const logs = [];

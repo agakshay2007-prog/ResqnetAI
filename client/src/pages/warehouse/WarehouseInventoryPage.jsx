@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Package, Save, PlusCircle } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
+import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -12,22 +13,31 @@ export default function WarehouseInventoryPage() {
   const { addToast } = useToast();
   const [inventory, setInventory] = useState([]);
   const [quantities, setQuantities] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [addItem, setAddItem] = useState({ itemName: 'First Aid Kits', quantity: 50, minThreshold: 25 });
 
-  const load = async () => {
-    const { data } = await api.get('/inventory');
-    const list = data.inventory || [];
-    setInventory(list);
-    const map = {};
-    list.forEach((i) => {
-      map[i._id] = i.quantity;
-    });
-    setQuantities(map);
-  };
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const { data } = await api.get('/inventory');
+      const list = data.inventory || [];
+      setInventory(list);
+      const map = {};
+      list.forEach((i) => {
+        map[i._id] = i.quantity;
+      });
+      setQuantities(map);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const updateRow = async (id) => {
     try {
@@ -72,6 +82,11 @@ export default function WarehouseInventoryPage() {
       title="Inventory Updates"
       subtitle={`Manage stock quantities for ${user?.assignedWarehouse?.name || 'assigned warehouse'}`}
     >
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading warehouse inventory..." />
+      ) : (
+        <>
       <form
         onSubmit={handleUpsert}
         className="rounded-xl bg-[#0B1120] border border-slate-800 p-4 grid sm:grid-cols-4 gap-3 items-end"
@@ -157,6 +172,8 @@ export default function WarehouseInventoryPage() {
           </div>
         ))}
       </div>
+        </>
+      )}
     </DashboardLayout>
   );
 }

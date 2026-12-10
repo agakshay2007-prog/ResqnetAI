@@ -209,6 +209,31 @@ export default function LandingPage() {
             );
           })}
         </div>
+
+        {/* End-to-End Lifecycle & Portals */}
+        <div className="mt-10 grid lg:grid-cols-3 gap-4">
+          <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-2">
+            <div className="text-xs font-mono text-orange-400 uppercase">Citizen Portal</div>
+            <div className="font-semibold text-sm text-white">Report &amp; Track Relief</div>
+            <p className="text-xs text-slate-400">
+              Submit Bengaluru disaster requests with essential supply quantities, inspect AI triage priority, and track allocated relief vehicles on the live map.
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-2">
+            <div className="text-xs font-mono text-cyan-400 uppercase">Admin Command Centre</div>
+            <div className="font-semibold text-sm text-white">Orchestrate 5-Agent Swarm</div>
+            <p className="text-xs text-slate-400">
+              Monitor Bengaluru zones, trigger &ldquo;INITIATE AI RESPONSE&rdquo;, inspect agent execution logs, toggle simulated road conditions, and review analytics.
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-2">
+            <div className="text-xs font-mono text-emerald-400 uppercase">Warehouse Manager</div>
+            <div className="font-semibold text-sm text-white">Verify Stock &amp; Dispatch</div>
+            <p className="text-xs text-slate-400">
+              Replenish hub inventory, confirm stock readiness on allocated relief orders, and advance dispatch status through final delivery confirmation.
+            </p>
+          </div>
+        </div>
       </section>
     </div>
   );

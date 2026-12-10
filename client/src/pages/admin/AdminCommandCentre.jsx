@@ -14,6 +14,7 @@ import DashboardLayout from '../../components/DashboardLayout';
 import BengaluruMap from '../../components/BengaluruMap';
 import AgentWorkflowModal from '../../components/AgentWorkflowModal';
 import { PriorityBadge, StatusBadge } from '../../components/StatusBadges';
+import { ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { useSocket } from '../../context/SocketContext';
@@ -30,6 +31,7 @@ export default function AdminCommandCentre() {
   const [deliveries, setDeliveries] = useState([]);
   const [agents, setAgents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [runningId, setRunningId] = useState(null);
 
   const [modalState, setModalState] = useState({
@@ -41,6 +43,7 @@ export default function AdminCommandCentre() {
   });
 
   const loadAll = useCallback(async () => {
+    setLoadError('');
     try {
       const [anRes, emRes, whRes, invRes, vehRes, delRes, agRes] = await Promise.all([
         api.get('/analytics/dashboard'),
@@ -59,6 +62,7 @@ export default function AdminCommandCentre() {
       setDeliveries(delRes.data.deliveries || []);
       setAgents(agRes.data.agents || []);
     } catch (err) {
+      setLoadError(err.message);
       addToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -152,6 +156,7 @@ export default function AdminCommandCentre() {
         </button>
       }
     >
+      <ErrorBanner message={loadError} onRetry={loadAll} />
       {/* Top 6 KPIs */}
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5">
         <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-4">
@@ -270,6 +275,11 @@ export default function AdminCommandCentre() {
                       <td className="px-4 py-3 font-medium text-white max-w-xs">
                         <div className="truncate">{em.title}</div>
                         <div className="text-[11px] text-slate-400">{em.affectedPeople} affected</div>
+                        {em.status === 'FAILED' && em.aiAnalysis?.failureReason && (
+                          <div className="text-[10px] text-red-400 truncate mt-0.5">
+                            {em.aiAnalysis.failureReason}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-300">{em.locationName}</td>
                       <td className="px-4 py-3 text-slate-300">{em.category}</td>

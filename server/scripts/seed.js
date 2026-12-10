@@ -404,6 +404,31 @@ export async function seedDatabase({ clearExisting = false } = {}) {
         lastRunAt: new Date(Date.now() - 10 * 60 * 1000)
       },
       isSimulated: true
+    },
+    {
+      title: 'HSR Layout Community Shelter Blanket Support',
+      description:
+        'Preventive overnight shelter setup in HSR Layout Sector 2 requesting 20 blankets for displaced commuters.',
+      category: 'Other Disaster',
+      severity: 'LOW',
+      priority: 'LOW',
+      locationName: 'HSR Layout',
+      coordinates: BENGALURU_LOCATIONS['HSR Layout'],
+      affectedPeople: 10,
+      requiredSupplies: [{ item: 'Blankets', quantity: 20, unit: 'units' }],
+      contactInfo: '+91-99860-77112',
+      status: 'PENDING',
+      reportedBy: citizen._id,
+      aiAnalysis: {
+        detectedCategory: 'Other Disaster',
+        computedSeverity: 'LOW',
+        computedPriority: 'LOW',
+        recommendedAction: 'Queue standard supply allocation and monitor zone updates.',
+        rationale: 'Evaluated Category "Other Disaster"; 10 affected person(s). Assigned LOW priority.',
+        analysisSource: 'Deterministic Rule Engine',
+        lastRunAt: new Date(Date.now() - 5 * 60 * 1000)
+      },
+      isSimulated: true
     }
   ]);
 
@@ -612,8 +637,11 @@ export async function seedDatabase({ clearExisting = false } = {}) {
 }
 
 export async function seedDatabaseIfEmpty() {
-  const userCount = await User.countDocuments();
-  if (userCount === 0) {
+  const [userCount, warehouseCount] = await Promise.all([
+    User.countDocuments(),
+    Warehouse.countDocuments()
+  ]);
+  if (userCount === 0 && warehouseCount === 0) {
     await seedDatabase({ clearExisting: false });
   }
 }

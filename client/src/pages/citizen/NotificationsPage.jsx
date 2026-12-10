@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Bell, Check } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
+import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -10,17 +11,24 @@ export default function NotificationsPage() {
   const { addToast } = useToast();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const fetchNotifs = () => {
-    api
-      .get('/notifications')
-      .then((res) => setNotifications(res.data.notifications || []))
-      .finally(() => setLoading(false));
-  };
+  const fetchNotifs = useCallback(async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const res = await api.get('/notifications');
+      setNotifications(res.data.notifications || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetchNotifs();
-  }, []);
+  }, [fetchNotifs]);
 
   const markRead = async (id) => {
     try {
@@ -38,12 +46,11 @@ export default function NotificationsPage() {
       title="Notifications"
       subtitle="Real-time alerts regarding your emergency triage and relief dispatches"
     >
+      <ErrorBanner message={error} onRetry={fetchNotifs} />
       {loading ? (
-        <div className="text-sm text-slate-400">Loading notifications...</div>
+        <LoadingBlock label="Loading notifications..." />
       ) : notifications.length === 0 ? (
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-8 text-center text-sm text-slate-400">
-          No notifications yet.
-        </div>
+        <EmptyBlock title="No Notifications Yet" description="Real-time emergency triage and delivery alerts will appear here." />
       ) : (
         <div className="space-y-3 max-w-3xl">
           {notifications.map((n) => {

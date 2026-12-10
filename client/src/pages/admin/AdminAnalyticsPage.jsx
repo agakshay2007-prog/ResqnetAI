@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -12,21 +12,38 @@ import {
   CartesianGrid
 } from 'recharts';
 import DashboardLayout from '../../components/DashboardLayout';
+import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 
 const COLORS = ['#3b82f6', '#06b6d4', '#f97316', '#ef4444', '#10b981', '#8b5cf6'];
 
 export default function AdminAnalyticsPage() {
   const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    api.get('/analytics/dashboard').then((res) => setData(res.data));
+  const loadAnalytics = useCallback(async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const res = await api.get('/analytics/dashboard');
+      setData(res.data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (!data) {
+  useEffect(() => {
+    loadAnalytics();
+  }, [loadAnalytics]);
+
+  if (loading || !data) {
     return (
       <DashboardLayout title="Analytics Dashboard" subtitle="Operational telemetry & agent metrics">
-        <div className="text-sm text-slate-400">Loading analytics...</div>
+        <ErrorBanner message={error} onRetry={loadAnalytics} />
+        {loading && <LoadingBlock label="Loading analytics telemetry..." />}
       </DashboardLayout>
     );
   }

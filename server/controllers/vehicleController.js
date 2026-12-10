@@ -59,7 +59,20 @@ export async function getVehicles(req, res, next) {
 
 export async function updateVehicle(req, res, next) {
   try {
-    const updates = { ...req.body };
+    const allowedFields = [
+      'name',
+      'capacityUnits',
+      'currentLocationName',
+      'coordinates',
+      'homeWarehouse',
+      'assignmentStatus',
+      'driverName'
+    ];
+    const updates = {};
+    for (const key of allowedFields) {
+      if (req.body[key] !== undefined) updates[key] = req.body[key];
+    }
+
     if (updates.assignmentStatus === 'AVAILABLE') {
       updates.isAvailable = true;
       updates.assignedEmergency = null;

@@ -82,26 +82,57 @@ export async function updateInventory(req, res, next) {
     }
 
     const { quantity, delta, minThreshold } = req.body;
-    let newQuantity = existing.quantity;
+    const updateMeta = { lastUpdatedBy: req.user._id };
+    if (minThreshold !== undefined) {
+      const parsedMin = Number(minThreshold);
+      if (Number.isNaN(parsedMin) || parsedMin < 0) {
+        return res.status(400).json({ message: 'Minimum threshold cannot be negative.' });
+      }
+      updateMeta.minThreshold = parsedMin;
+    }
 
+    let populated;
     if (quantity !== undefined) {
-      newQuantity = Number(quantity);
+      const newQuantity = Number(quantity);
+      if (Number.isNaN(newQuantity) || newQuantity < 0) {
+        return res.status(400).json({ message: 'Inventory quantity cannot be negative.' });
+      }
+      populated = await Inventory.findByIdAndUpdate(
+        existing._id,
+        { $set: { ...updateMeta, quantity: newQuantity } },
+        { new: true, runValidators: true }
+      )
+        .populate('warehouse', 'name code locationName status')
+        .populate('lastUpdatedBy', 'name role');
     } else if (delta !== undefined) {
-      newQuantity = existing.quantity + Number(delta);
+      const parsedDelta = Number(delta);
+      if (Number.isNaN(parsedDelta)) {
+        return res.status(400).json({ message: 'Invalid stock adjustment delta.' });
+      }
+      const filterQuery = { _id: existing._id };
+      if (parsedDelta < 0) {
+        filterQuery.quantity = { $gte: Math.abs(parsedDelta) };
+      }
+      populated = await Inventory.findOneAndUpdate(
+        filterQuery,
+        { $inc: { quantity: parsedDelta }, $set: updateMeta },
+        { new: true, runValidators: true }
+      )
+        .populate('warehouse', 'name code locationName status')
+        .populate('lastUpdatedBy', 'name role');
+
+      if (!populated) {
+        return res.status(400).json({ message: 'Inventory quantity cannot be negative.' });
+      }
+    } else {
+      populated = await Inventory.findByIdAndUpdate(
+        existing._id,
+        { $set: updateMeta },
+        { new: true, runValidators: true }
+      )
+        .populate('warehouse', 'name code locationName status')
+        .populate('lastUpdatedBy', 'name role');
     }
-
-    if (Number.isNaN(newQuantity) || newQuantity < 0) {
-      return res.status(400).json({ message: 'Inventory quantity cannot be negative.' });
-    }
-
-    existing.quantity = newQuantity;
-    if (minThreshold !== undefined) existing.minThreshold = Number(minThreshold);
-    existing.lastUpdatedBy = req.user._id;
-    await existing.save();
-
-    const populated = await Inventory.findById(existing._id)
-      .populate('warehouse', 'name code locationName status')
-      .populate('lastUpdatedBy', 'name role');
 
     req.io?.emit('inventory:updated', populated);
     res.json({ item: populated });

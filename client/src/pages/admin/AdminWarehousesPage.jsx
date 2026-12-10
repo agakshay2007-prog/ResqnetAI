@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Warehouse, Plus, MapPin } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 
 export default function AdminWarehousesPage() {
   const { addToast } = useToast();
   const [warehouses, setWarehouses] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [form, setForm] = useState({
     name: '',
     code: '',
@@ -16,13 +19,21 @@ export default function AdminWarehousesPage() {
     contactPhone: '+91-80-4100-1099'
   });
 
-  const load = () => {
-    api.get('/warehouses').then((res) => setWarehouses(res.data.warehouses || []));
-  };
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await api.get('/warehouses');
+      setWarehouses(res.data.warehouses || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -52,7 +63,11 @@ export default function AdminWarehousesPage() {
       title="Warehouse Management"
       subtitle="Manage Bengaluru emergency supply hubs and operational status"
     >
-      <div className="grid lg:grid-cols-12 gap-6">
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading Bengaluru relief warehouses..." />
+      ) : (
+        <div className="grid lg:grid-cols-12 gap-6">
         <form
           onSubmit={handleCreate}
           className="lg:col-span-4 rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-4 h-fit"
@@ -147,6 +162,7 @@ export default function AdminWarehousesPage() {
           ))}
         </div>
       </div>
+      )}
     </DashboardLayout>
   );
 }

@@ -82,21 +82,29 @@ Description: ${emergency.description}`;
 
 export async function runEmergencyDetectionAgent(emergency) {
   const startedAt = Date.now();
-  const text = `${emergency.title} ${emergency.description}`.toLowerCase();
+  const title = (emergency?.title || '').trim();
+  const description = (emergency?.description || '').trim();
+  const category = emergency?.category || 'Other Disaster';
+  const locationName = emergency?.locationName || 'Bengaluru';
+  const affectedPeople = Math.max(1, Number(emergency?.affectedPeople) || 1);
+  const reportedSeverity = SEVERITIES.includes(emergency?.severity) ? emergency.severity : 'MEDIUM';
+  const requiredSupplies = Array.isArray(emergency?.requiredSupplies) ? emergency.requiredSupplies : [];
 
-  let score = SEVERITY_RANK[emergency.severity] || 2;
+  const text = `${title} ${description}`.toLowerCase();
+
+  let score = SEVERITY_RANK[reportedSeverity] || 2;
   const matchedHigh = HIGH_RISK_KEYWORDS.filter((kw) => text.includes(kw));
   const matchedElevated = ELEVATED_RISK_KEYWORDS.filter((kw) => text.includes(kw));
 
-  if (emergency.category === 'Medical Emergency' || emergency.category === 'Fire') {
+  if (category === 'Medical Emergency' || category === 'Fire') {
     score = Math.max(score, 3);
   }
-  if (emergency.category === 'Flood' && emergency.affectedPeople >= 15) {
+  if (category === 'Flood' && affectedPeople >= 15) {
     score = Math.max(score, 3);
   }
-  if (emergency.affectedPeople >= 50 || matchedHigh.length >= 2) {
+  if (affectedPeople >= 50 || matchedHigh.length >= 2) {
     score = 4;
-  } else if (emergency.affectedPeople >= 20 || matchedHigh.length === 1) {
+  } else if (affectedPeople >= 20 || matchedHigh.length === 1) {
     score = Math.max(score, 3);
   } else if (matchedElevated.length >= 2) {
     score = Math.max(score, 3);
@@ -113,15 +121,21 @@ export async function runEmergencyDetectionAgent(emergency) {
       : 'Queue standard supply allocation and monitor zone updates.';
 
   const factors = [];
-  factors.push(`Category "${emergency.category}"`);
-  factors.push(`${emergency.affectedPeople} affected person(s)`);
+  factors.push(`Category "${category}"`);
+  factors.push(`${affectedPeople} affected person(s)`);
   if (matchedHigh.length) factors.push(`high-risk indicators (${matchedHigh.join(', ')})`);
   if (matchedElevated.length) factors.push(`context signals (${matchedElevated.join(', ')})`);
 
   let rationale = `Evaluated ${factors.join('; ')}. Assigned ${computedPriority} priority.`;
   let analysisSource = 'Deterministic Rule Engine';
 
-  const geminiResult = await tryGeminiAnalysis(emergency);
+  const geminiResult = await tryGeminiAnalysis({
+    title,
+    description,
+    category,
+    locationName,
+    affectedPeople
+  });
   if (geminiResult) {
     // Keep deterministic safety floor: never downgrade below deterministic assessment
     const gemPriorityRank = SEVERITY_RANK[geminiResult.priority] || 2;
@@ -139,15 +153,15 @@ export async function runEmergencyDetectionAgent(emergency) {
     success: true,
     status: 'SUCCESS',
     executionTimeMs,
-    inputSummary: `${emergency.category} at ${emergency.locationName} (${emergency.affectedPeople} affected, reported ${emergency.severity})`,
+    inputSummary: `${category} at ${locationName} (${affectedPeople} affected, reported ${reportedSeverity})`,
     decision: `Classified as ${computedSeverity} severity / ${computedPriority} priority`,
     output: {
-      emergencyType: emergency.category,
-      location: emergency.locationName,
-      affectedPeople: emergency.affectedPeople,
+      emergencyType: category,
+      location: locationName,
+      affectedPeople,
       severity: computedSeverity,
       priority: computedPriority,
-      requiredSupplies: emergency.requiredSupplies,
+      requiredSupplies,
       recommendedAction,
       rationale,
       analysisSource

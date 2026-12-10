@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Truck, Plus } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 
@@ -11,6 +12,8 @@ export default function AdminVehiclesPage() {
   const { addToast } = useToast();
   const [vehicles, setVehicles] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [form, setForm] = useState({
     vehicleId: '',
     name: '',
@@ -20,18 +23,25 @@ export default function AdminVehiclesPage() {
     homeWarehouse: ''
   });
 
-  const load = async () => {
-    const [vRes, wRes] = await Promise.all([api.get('/vehicles'), api.get('/warehouses')]);
-    setVehicles(vRes.data.vehicles || []);
-    setWarehouses(wRes.data.warehouses || []);
-    if (!form.homeWarehouse && wRes.data.warehouses?.length) {
-      setForm((f) => ({ ...f, homeWarehouse: wRes.data.warehouses[0]._id }));
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const [vRes, wRes] = await Promise.all([api.get('/vehicles'), api.get('/warehouses')]);
+      setVehicles(vRes.data.vehicles || []);
+      setWarehouses(wRes.data.warehouses || []);
+      setForm((f) =>
+        !f.homeWarehouse && wRes.data.warehouses?.length ? { ...f, homeWarehouse: wRes.data.warehouses[0]._id } : f
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -60,6 +70,11 @@ export default function AdminVehiclesPage() {
       title="Vehicle Management"
       subtitle="Manage simulated disaster response vehicles, capacities, and availability"
     >
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading simulated fleet..." />
+      ) : (
+        <>
       <form
         onSubmit={handleCreate}
         className="rounded-xl bg-[#0B1120] border border-slate-800 p-4 grid sm:grid-cols-6 gap-3 items-end"
@@ -172,6 +187,8 @@ export default function AdminVehiclesPage() {
           </div>
         ))}
       </div>
+        </>
+      )}
     </DashboardLayout>
   );
 }

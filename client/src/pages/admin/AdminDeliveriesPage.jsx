@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Truck, ArrowRight } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
+import { useSocket } from '../../context/SocketContext';
 
 const NEXT_STATUS = {
   PENDING: 'APPROVED',
@@ -15,15 +17,36 @@ const NEXT_STATUS = {
 
 export default function AdminDeliveriesPage() {
   const { addToast } = useToast();
+  const { socket } = useSocket() || {};
   const [deliveries, setDeliveries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const load = () => {
-    api.get('/deliveries').then((res) => setDeliveries(res.data.deliveries || []));
-  };
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await api.get('/deliveries');
+      setDeliveries(res.data.deliveries || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('delivery:updated', load);
+    socket.on('workflow:completed', load);
+    return () => {
+      socket.off('delivery:updated', load);
+      socket.off('workflow:completed', load);
+    };
+  }, [socket, load]);
 
   const advanceStatus = async (order, nextStatus) => {
     try {
@@ -40,7 +63,13 @@ export default function AdminDeliveriesPage() {
       title="Delivery Management"
       subtitle="Monitor relief orders and advance dispatch lifecycle through completion"
     >
-      <div className="space-y-4">
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading relief delivery orders..." />
+      ) : deliveries.length === 0 ? (
+        <EmptyBlock title="No Relief Orders Found" description="Coordinate an emergency in the Command Centre to generate a relief order." />
+      ) : (
+        <div className="space-y-4">
         {deliveries.map((d) => {
           const next = NEXT_STATUS[d.status];
           return (
@@ -80,7 +109,8 @@ export default function AdminDeliveriesPage() {
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </DashboardLayout>
   );
 }

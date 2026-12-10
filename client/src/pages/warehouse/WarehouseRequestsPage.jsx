@@ -1,21 +1,44 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Truck, CheckCircle2, ArrowRight } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
+import { useSocket } from '../../context/SocketContext';
 
 export default function WarehouseRequestsPage() {
   const { addToast } = useToast();
+  const { socket } = useSocket() || {};
   const [deliveries, setDeliveries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const load = () => {
-    api.get('/deliveries').then((res) => setDeliveries(res.data.deliveries || []));
-  };
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const res = await api.get('/deliveries');
+      setDeliveries(res.data.deliveries || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('workflow:completed', load);
+    socket.on('delivery:updated', load);
+    return () => {
+      socket.off('workflow:completed', load);
+      socket.off('delivery:updated', load);
+    };
+  }, [socket, load]);
 
   const confirmAndUpdate = async (order, nextStatus, confirmStock = true) => {
     try {
@@ -35,10 +58,14 @@ export default function WarehouseRequestsPage() {
       title="Supply Requests & Dispatch Prep"
       subtitle="Confirm stock availability and dispatch allocated relief vehicles"
     >
-      {deliveries.length === 0 ? (
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-8 text-center text-sm text-slate-400">
-          No supply requests currently assigned to your warehouse.
-        </div>
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading assigned supply requests..." />
+      ) : deliveries.length === 0 ? (
+        <EmptyBlock
+          title="No Supply Requests Assigned"
+          description="Relief orders allocated to your warehouse by the AI Coordination Swarm will appear here."
+        />
       ) : (
         <div className="space-y-4">
           {deliveries.map((d) => (

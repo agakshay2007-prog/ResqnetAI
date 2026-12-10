@@ -79,6 +79,31 @@ export async function updateDeliveryStatus(req, res, next) {
       }
     }
 
+    if (order.status === 'DELIVERED') {
+      return res.status(409).json({
+        message: `Order ${order.orderNumber} is already DELIVERED and cannot be modified.`
+      });
+    }
+
+    const statusOrder = {
+      PENDING: 0,
+      APPROVED: 1,
+      ALLOCATED: 2,
+      DISPATCHED: 3,
+      IN_TRANSIT: 4,
+      DELIVERED: 5
+    };
+    if (
+      status !== 'FAILED' &&
+      statusOrder[status] !== undefined &&
+      statusOrder[order.status] !== undefined &&
+      statusOrder[status] < statusOrder[order.status]
+    ) {
+      return res.status(400).json({
+        message: `Invalid backward status transition from ${order.status} to ${status}.`
+      });
+    }
+
     order.status = status;
     if (typeof stockConfirmedByWarehouse === 'boolean') {
       order.stockConfirmedByWarehouse = stockConfirmedByWarehouse;
@@ -97,24 +122,34 @@ export async function updateDeliveryStatus(req, res, next) {
       await Emergency.findByIdAndUpdate(order.emergency._id, { status });
     }
 
+    let updatedVehicle = null;
     if (status === 'IN_TRANSIT') {
-      await Vehicle.findByIdAndUpdate(order.vehicle, {
-        assignmentStatus: 'IN_TRANSIT',
-        isAvailable: false
-      });
+      updatedVehicle = await Vehicle.findByIdAndUpdate(
+        order.vehicle,
+        { assignmentStatus: 'IN_TRANSIT', isAvailable: false },
+        { new: true }
+      );
     } else if (status === 'DELIVERED') {
-      await Vehicle.findByIdAndUpdate(order.vehicle, {
-        isAvailable: true,
-        assignmentStatus: 'AVAILABLE',
-        assignedEmergency: null,
-        currentLocationName: order.destinationName,
-        coordinates: order.destinationCoordinates
-      });
+      updatedVehicle = await Vehicle.findByIdAndUpdate(
+        order.vehicle,
+        {
+          isAvailable: true,
+          assignmentStatus: 'AVAILABLE',
+          assignedEmergency: null,
+          currentLocationName: order.destinationName,
+          coordinates: order.destinationCoordinates
+        },
+        { new: true }
+      );
     } else if (status === 'DISPATCHED') {
-      await Vehicle.findByIdAndUpdate(order.vehicle, {
-        assignmentStatus: 'ASSIGNED',
-        isAvailable: false
-      });
+      updatedVehicle = await Vehicle.findByIdAndUpdate(
+        order.vehicle,
+        { assignmentStatus: 'ASSIGNED', isAvailable: false },
+        { new: true }
+      );
+    }
+    if (updatedVehicle) {
+      req.io?.emit('vehicle:updated', updatedVehicle);
     }
 
     if (order.emergency?.reportedBy) {

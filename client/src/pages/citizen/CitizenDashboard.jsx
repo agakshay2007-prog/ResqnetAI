@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, Truck, Bell, FilePlus2, ArrowRight, MapPin } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { PriorityBadge, StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useSocket } from '../../context/SocketContext';
 
@@ -12,8 +13,10 @@ export default function CitizenDashboard() {
   const [deliveries, setDeliveries] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const loadData = useCallback(async () => {
+    setError('');
     try {
       const [emRes, delRes, notRes] = await Promise.all([
         api.get('/emergencies'),
@@ -23,6 +26,8 @@ export default function CitizenDashboard() {
       setEmergencies(emRes.data.emergencies || []);
       setDeliveries(delRes.data.deliveries || []);
       setNotifications(notRes.data.notifications || []);
+    } catch (err) {
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -81,8 +86,9 @@ export default function CitizenDashboard() {
         </div>
       </div>
 
+      <ErrorBanner message={error} onRetry={loadData} />
       {loading ? (
-        <div className="p-8 text-center text-slate-400 text-sm">Loading citizen dashboard...</div>
+        <LoadingBlock label="Loading citizen relief portal..." />
       ) : (
         <div className="grid lg:grid-cols-12 gap-6">
           {/* Recent Emergency Requests */}

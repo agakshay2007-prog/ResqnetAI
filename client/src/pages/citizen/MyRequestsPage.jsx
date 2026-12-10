@@ -1,20 +1,32 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { MapPin, Users, Bot, FilePlus2 } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { PriorityBadge, StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 
 export default function MyRequestsPage() {
   const [emergencies, setEmergencies] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadRequests = useCallback(async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const res = await api.get('/emergencies');
+      setEmergencies(res.data.emergencies || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    api
-      .get('/emergencies')
-      .then((res) => setEmergencies(res.data.emergencies || []))
-      .finally(() => setLoading(false));
-  }, []);
+    loadRequests();
+  }, [loadRequests]);
 
   return (
     <DashboardLayout
@@ -29,18 +41,22 @@ export default function MyRequestsPage() {
         </Link>
       }
     >
+      <ErrorBanner message={error} onRetry={loadRequests} />
       {loading ? (
-        <div className="text-sm text-slate-400 py-8">Loading requests...</div>
+        <LoadingBlock label="Loading your emergency requests..." />
       ) : emergencies.length === 0 ? (
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-10 text-center space-y-3">
-          <p className="text-slate-300 text-sm">You have not submitted any emergency requests yet.</p>
-          <Link
-            to="/citizen/report"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"
-          >
-            Report First Emergency
-          </Link>
-        </div>
+        <EmptyBlock
+          title="No Emergency Requests Submitted"
+          description="You have not submitted any emergency requests yet."
+          action={
+            <Link
+              to="/citizen/report"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+            >
+              Report First Emergency
+            </Link>
+          }
+        />
       ) : (
         <div className="space-y-4">
           {emergencies.map((em) => (

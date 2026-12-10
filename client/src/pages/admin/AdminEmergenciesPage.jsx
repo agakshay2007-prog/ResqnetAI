@@ -3,6 +3,7 @@ import { Zap, Eye, XCircle } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import AgentWorkflowModal from '../../components/AgentWorkflowModal';
 import { PriorityBadge, StatusBadge } from '../../components/StatusBadges';
+import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 
@@ -11,15 +12,24 @@ export default function AdminEmergenciesPage() {
   const [emergencies, setEmergencies] = useState([]);
   const [filterStatus, setFilterStatus] = useState('');
   const [filterPriority, setFilterPriority] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [runningId, setRunningId] = useState(null);
   const [modal, setModal] = useState({ open: false, title: '', logs: [], reliefOrder: null, errorMessage: null });
 
   const load = useCallback(async () => {
-    const params = {};
-    if (filterStatus) params.status = filterStatus;
-    if (filterPriority) params.priority = filterPriority;
-    const { data } = await api.get('/emergencies', { params });
-    setEmergencies(data.emergencies || []);
+    setError('');
+    try {
+      const params = {};
+      if (filterStatus) params.status = filterStatus;
+      if (filterPriority) params.priority = filterPriority;
+      const { data } = await api.get('/emergencies', { params });
+      setEmergencies(data.emergencies || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, [filterStatus, filterPriority]);
 
   useEffect(() => {
@@ -69,14 +79,18 @@ export default function AdminEmergenciesPage() {
   };
 
   const viewTrace = async (em) => {
-    const { data } = await api.get(`/emergencies/${em._id}`);
-    setModal({
-      open: true,
-      title: `Execution Trace: ${em.title}`,
-      logs: (data.agentLogs || []).slice(0, 5).sort((a, b) => a.stepOrder - b.stepOrder),
-      reliefOrder: data.reliefOrder || null,
-      errorMessage: em.aiAnalysis?.failureReason || null
-    });
+    try {
+      const { data } = await api.get(`/emergencies/${em._id}`);
+      setModal({
+        open: true,
+        title: `Execution Trace: ${em.title}`,
+        logs: (data.agentLogs || []).slice(0, 5).sort((a, b) => a.stepOrder - b.stepOrder),
+        reliefOrder: data.reliefOrder || null,
+        errorMessage: em.aiAnalysis?.failureReason || null
+      });
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
   };
 
   return (
@@ -108,7 +122,13 @@ export default function AdminEmergenciesPage() {
         </select>
       </div>
 
-      <div className="space-y-3">
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading emergency queue..." />
+      ) : emergencies.length === 0 ? (
+        <EmptyBlock title="No Matching Emergencies" description="No emergency requests match the selected filters." />
+      ) : (
+        <div className="space-y-3">
         {emergencies.map((em) => (
           <div key={em._id} className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -164,7 +184,8 @@ export default function AdminEmergenciesPage() {
             </div>
           </div>
         ))}
-      </div>
+        </div>
+      )}
 
       <AgentWorkflowModal
         open={modal.open}

@@ -9,7 +9,10 @@ import { connectDB, disconnectDB } from '../config/db.js';
 import { buildCorsOptions } from '../config/cors.js';
 import { getJwtSecret } from '../middleware/auth.js';
 import { createApp } from '../app.js';
-import { seedDatabase } from '../scripts/seed.js';
+import { seedDatabase, seedDatabaseIfEmpty } from '../scripts/seed.js';
+import { runEmergencyDetectionAgent } from '../agents/emergencyDetectionAgent.js';
+import Emergency from '../models/Emergency.js';
+import ReliefOrder from '../models/ReliefOrder.js';
 import Vehicle from '../models/Vehicle.js';
 import Inventory from '../models/Inventory.js';
 import AgentExecution from '../models/AgentExecution.js';
@@ -480,4 +483,108 @@ test('15. Production configuration guards reject missing secrets and enforce COR
     process.env.CLIENT_URL = prevClient;
     process.env.USE_IN_MEMORY_DB = prevMem;
   }
+});
+
+test('16. Concurrent coordination on same emergency is locked to a single ReliefOrder', async () => {
+  const emRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Double-Click Lock Test Emergency',
+      description: 'Testing atomic ANALYZING lock under simultaneous coordination requests.',
+      category: 'Flood',
+      severity: 'HIGH',
+      locationName: 'Electronic City',
+      affectedPeople: 12,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 20, unit: 'liters' }],
+      contactInfo: '+91-98450-44444'
+    });
+  assert.equal(emRes.status, 201);
+
+  const eid = emRes.body.emergency._id;
+  const [r1, r2] = await Promise.all([
+    request(app).post(`/api/agents/coordinate/${eid}`).set('Authorization', `Bearer ${adminToken}`),
+    request(app).post(`/api/agents/coordinate/${eid}`).set('Authorization', `Bearer ${adminToken}`)
+  ]);
+
+  assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
+  const orders = await ReliefOrder.find({ emergency: eid });
+  assert.equal(orders.length, 1);
+});
+
+test('17. Route Intelligence Agent halts cleanly when all corridors are BLOCKED and recovers when cleared', async () => {
+  const corridors = [
+    'Hosur Road / Silk Board Corridor',
+    'NICE Peripheral Ring Road',
+    'Outer Ring Road (ORR)',
+    'Sarjapur - Marathahalli Link',
+    'Whitefield Main Corridor',
+    'Bannerghatta - Electronic City Link'
+  ];
+
+  try {
+    for (const c of corridors) {
+      const roadRes = await request(app)
+        .patch('/api/agents/road-conditions')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ corridor: c, condition: 'BLOCKED' });
+      assert.equal(roadRes.status, 200);
+    }
+
+    const emRes = await request(app)
+      .post('/api/emergencies')
+      .set('Authorization', `Bearer ${citizenToken}`)
+      .send({
+        title: 'Blocked Corridors Simulation Test',
+        description: 'All roads blocked test.',
+        category: 'Flood',
+        severity: 'HIGH',
+        locationName: 'Electronic City',
+        affectedPeople: 10,
+        requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+        contactInfo: '+91-98450-55555'
+      });
+    assert.equal(emRes.status, 201);
+
+    const failCoord = await request(app)
+      .post(`/api/agents/coordinate/${emRes.body.emergency._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(failCoord.status, 422);
+    assert.equal(failCoord.body.failedStage, 'Route Intelligence Agent');
+    assert.equal(failCoord.body.emergency.status, 'FAILED');
+  } finally {
+    for (const c of corridors) {
+      await request(app)
+        .patch('/api/agents/road-conditions')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ corridor: c, condition: 'CLEAR' });
+    }
+  }
+});
+
+test('18. Emergency Detection Agent handles incomplete payloads safely and route validation rejects malformed supplies', async () => {
+  const partialResult = await runEmergencyDetectionAgent({ title: '', description: '' });
+  assert.equal(partialResult.success, true);
+  assert.ok(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(partialResult.output.priority));
+
+  const badReq = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Invalid Supply Test',
+      description: 'Missing valid supply item',
+      category: 'Flood',
+      locationName: 'Electronic City',
+      affectedPeople: 5,
+      requiredSupplies: [{ item: 'Unknown Item', quantity: 0 }],
+      contactInfo: '+91-98450-00000'
+    });
+  assert.equal(badReq.status, 400);
+});
+
+test('19. seedDatabaseIfEmpty does not duplicate records on repeated calls', async () => {
+  const beforeEmergencies = await Emergency.countDocuments();
+  await seedDatabaseIfEmpty();
+  const afterEmergencies = await Emergency.countDocuments();
+  assert.equal(afterEmergencies, beforeEmergencies);
 });

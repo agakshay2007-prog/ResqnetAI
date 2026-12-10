@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Package, Plus, Save } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
+import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 
@@ -11,6 +12,8 @@ export default function AdminInventoryPage() {
   const [inventory, setInventory] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [editValues, setEditValues] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [newStock, setNewStock] = useState({
     warehouse: '',
     itemName: 'Drinking Water',
@@ -18,24 +21,31 @@ export default function AdminInventoryPage() {
     minThreshold: 50
   });
 
-  const load = async () => {
-    const [invRes, whRes] = await Promise.all([api.get('/inventory'), api.get('/warehouses')]);
-    const list = invRes.data.inventory || [];
-    setInventory(list);
-    setWarehouses(whRes.data.warehouses || []);
-    if (!newStock.warehouse && whRes.data.warehouses?.length) {
-      setNewStock((s) => ({ ...s, warehouse: whRes.data.warehouses[0]._id }));
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const [invRes, whRes] = await Promise.all([api.get('/inventory'), api.get('/warehouses')]);
+      const list = invRes.data.inventory || [];
+      setInventory(list);
+      setWarehouses(whRes.data.warehouses || []);
+      setNewStock((s) =>
+        !s.warehouse && whRes.data.warehouses?.length ? { ...s, warehouse: whRes.data.warehouses[0]._id } : s
+      );
+      const vals = {};
+      list.forEach((i) => {
+        vals[i._id] = i.quantity;
+      });
+      setEditValues(vals);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
     }
-    const vals = {};
-    list.forEach((i) => {
-      vals[i._id] = i.quantity;
-    });
-    setEditValues(vals);
-  };
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const handleSaveRow = async (id) => {
     try {
@@ -63,6 +73,11 @@ export default function AdminInventoryPage() {
       title="Inventory Management"
       subtitle="Monitor and replenish essential supplies across all Bengaluru relief warehouses"
     >
+      <ErrorBanner message={error} onRetry={load} />
+      {loading ? (
+        <LoadingBlock label="Loading cross-warehouse inventory..." />
+      ) : (
+        <>
       <form
         onSubmit={handleUpsert}
         className="rounded-xl bg-[#0B1120] border border-slate-800 p-4 grid sm:grid-cols-5 gap-3 items-end"
@@ -183,6 +198,8 @@ export default function AdminInventoryPage() {
           </table>
         </div>
       </div>
+        </>
+      )}
     </DashboardLayout>
   );
 }
