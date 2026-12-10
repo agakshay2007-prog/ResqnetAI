@@ -204,8 +204,8 @@ export default function AdminCommandCentre() {
       </div>
 
       {/* Map + 5-Agent Monitoring */}
-      <div className="grid xl:grid-cols-12 gap-6">
-        <div className="xl:col-span-8">
+      <div className="grid xl:grid-cols-12 gap-6 min-w-0">
+        <div className="xl:col-span-8 min-w-0">
           <BengaluruMap
             emergencies={emergencies}
             warehouses={warehouses}
@@ -219,7 +219,7 @@ export default function AdminCommandCentre() {
         </div>
 
         {/* C. AI Agent Monitoring */}
-        <div className="xl:col-span-4 rounded-xl bg-[#0B1120] border border-slate-800 p-4 flex flex-col">
+        <div className="xl:col-span-4 min-w-0 rounded-xl bg-[#0B1120] border border-slate-800 p-4 flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-slate-800">
             <h2 className="font-semibold text-sm text-white flex items-center gap-2">
               <Bot className="w-4 h-4 text-cyan-400" />
@@ -255,8 +255,8 @@ export default function AdminCommandCentre() {
       </div>
 
       {/* B. Active Emergency Requests */}
-      <div className="rounded-xl bg-[#0B1120] border border-slate-800 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+      <div className="rounded-xl bg-[#0B1120] border border-slate-800 overflow-hidden min-w-0">
+        <div className="px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-sm text-white flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-orange-400" />
             Active Emergency Requests
@@ -379,9 +379,9 @@ export default function AdminCommandCentre() {
       </div>
 
       {/* Bottom Grid: Supply Inventory, Vehicle Monitoring, Deliveries, Recent Activity */}
-      <div className="grid lg:grid-cols-2 gap-6">
+      <div className="grid lg:grid-cols-2 gap-6 min-w-0">
         {/* D. Supply Inventory & Low Stock Warnings */}
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
+        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3 min-w-0">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold text-sm text-white flex items-center gap-2">
               <Package className="w-4 h-4 text-blue-400" />
@@ -420,7 +420,7 @@ export default function AdminCommandCentre() {
         </div>
 
         {/* E. Vehicle Monitoring */}
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
+        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3 min-w-0">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold text-sm text-white flex items-center gap-2">
               <Truck className="w-4 h-4 text-emerald-400" />
@@ -449,7 +449,7 @@ export default function AdminCommandCentre() {
         </div>
 
         {/* G. Delivery Tracking */}
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
+        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3 min-w-0">
           <h2 className="font-semibold text-sm text-white flex items-center gap-2">
             <Route className="w-4 h-4 text-cyan-400" />
             Delivery Tracking
@@ -476,7 +476,7 @@ export default function AdminCommandCentre() {
         </div>
 
         {/* F. Recent Activity */}
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
+        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3 min-w-0">
           <h2 className="font-semibold text-sm text-white flex items-center gap-2">
             <Activity className="w-4 h-4 text-blue-400" />
             Recent System Events

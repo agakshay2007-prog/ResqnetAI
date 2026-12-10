@@ -234,7 +234,7 @@ export default function DashboardLayout({ title, subtitle, actions, children }) 
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-6">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-6">
           {children}
         </main>
       </div>

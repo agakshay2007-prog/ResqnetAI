@@ -219,6 +219,12 @@ cd client
 npm test
 ```
 
+Run the isolated Playwright Chromium end-to-end browser suite (Citizen, Admin, Warehouse, real offline PWA sync/recovery, RBAC security, and responsive viewports):
+```bash
+cd client
+npm run test:e2e
+```
+
 Build the frontend production bundle:
 ```bash
 cd client
