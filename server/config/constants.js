@@ -59,6 +59,8 @@ export const DELIVERY_STATUSES = [
 
 export const ROAD_CONDITIONS = ['CLEAR', 'MODERATE', 'BLOCKED'];
 
+export const LOCATION_SOURCES = ['GPS', 'MAP_SELECTION', 'MANUAL', 'SEEDED'];
+
 export const BENGALURU_LOCATIONS = {
   'Electronic City': { lat: 12.8452, lng: 77.6602 },
   Whitefield: { lat: 12.9698, lng: 77.7500 },

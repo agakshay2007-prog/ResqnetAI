@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Send, Plus, Trash2, MapPin } from 'lucide-react';
+import { Send, Plus, Trash2, MapPin, Crosshair, AlertCircle } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
+import LocationPickerMap from '../../components/LocationPickerMap';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { isValidLatLng, mapGeolocationError } from '../../utils/geo';
 
 const CATEGORIES = [
   'Flood',
@@ -53,12 +55,72 @@ export default function ReportEmergencyPage() {
     contactInfo: user?.phone || '+91-98450-11223'
   });
 
+  const [locationState, setLocationState] = useState({
+    latitude: LOCATIONS['Electronic City'].lat,
+    longitude: LOCATIONS['Electronic City'].lng,
+    locationSource: 'MANUAL',
+    locationAccuracy: null,
+    confirmed: false
+  });
+  const [detectingGps, setDetectingGps] = useState(false);
+  const [gpsError, setGpsError] = useState('');
+
   const [supplies, setSupplies] = useState([
     { item: 'Drinking Water', quantity: 40, unit: 'liters' },
     { item: 'Food Packets', quantity: 20, unit: 'packets' }
   ]);
 
   const [submitting, setSubmitting] = useState(false);
+
+  const handleZoneChange = (zone) => {
+    setForm((f) => ({ ...f, locationName: zone }));
+    const preset = LOCATIONS[zone];
+    if (preset) {
+      setLocationState({
+        latitude: preset.lat,
+        longitude: preset.lng,
+        locationSource: 'MANUAL',
+        locationAccuracy: null,
+        confirmed: false
+      });
+    }
+  };
+
+  const handleDetectGps = () => {
+    setGpsError('');
+    if (!navigator?.geolocation) {
+      const msg = 'Geolocation is not supported by this browser. Click on the map or enter coordinates manually.';
+      setGpsError(msg);
+      addToast(msg, 'warning');
+      return;
+    }
+
+    setDetectingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const acc = pos.coords.accuracy ? Math.round(pos.coords.accuracy) : null;
+
+        setLocationState({
+          latitude: lat,
+          longitude: lng,
+          locationSource: 'GPS',
+          locationAccuracy: acc,
+          confirmed: false
+        });
+        setDetectingGps(false);
+        addToast(`GPS location detected (${lat.toFixed(4)}, ${lng.toFixed(4)}). Please confirm on map.`, 'success');
+      },
+      (err) => {
+        const msg = mapGeolocationError(err);
+        setGpsError(msg);
+        setDetectingGps(false);
+        addToast(msg, 'warning');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
 
   const addSupplyRow = () => {
     const unused = SUPPLY_OPTIONS.find((opt) => !supplies.some((s) => s.item === opt.item));
@@ -95,6 +157,13 @@ export default function ReportEmergencyPage() {
       affectedPeople: 20,
       contactInfo: user?.phone || '+91-98450-11223'
     });
+    setLocationState({
+      latitude: LOCATIONS['Electronic City'].lat,
+      longitude: LOCATIONS['Electronic City'].lng,
+      locationSource: 'MANUAL',
+      locationAccuracy: null,
+      confirmed: true
+    });
     setSupplies([
       { item: 'Drinking Water', quantity: 50, unit: 'liters' },
       { item: 'Food Packets', quantity: 20, unit: 'packets' },
@@ -113,17 +182,34 @@ export default function ReportEmergencyPage() {
       affectedPeople: 250,
       contactInfo: user?.phone || '+91-98450-11223'
     });
+    setLocationState({
+      latitude: LOCATIONS.Sarjapur.lat,
+      longitude: LOCATIONS.Sarjapur.lng,
+      locationSource: 'MANUAL',
+      locationAccuracy: null,
+      confirmed: true
+    });
     setSupplies([{ item: 'Medical Kits', quantity: 5000, unit: 'kits' }]);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!isValidLatLng(locationState.latitude, locationState.longitude)) {
+      addToast('Please provide valid Latitude (-90..90) and Longitude (-180..180).', 'error');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const coords = LOCATIONS[form.locationName] || LOCATIONS['Electronic City'];
+      const lat = Number(locationState.latitude);
+      const lng = Number(locationState.longitude);
       const { data } = await api.post('/emergencies', {
         ...form,
-        coordinates: coords,
+        coordinates: { lat, lng },
+        latitude: lat,
+        longitude: lng,
+        locationSource: locationState.locationSource,
+        locationAccuracy: locationState.locationAccuracy,
         requiredSupplies: supplies
       });
       addToast(
@@ -141,7 +227,7 @@ export default function ReportEmergencyPage() {
   return (
     <DashboardLayout
       title="Report Emergency"
-      subtitle="Submit a disaster relief request for immediate AI triage and dispatch"
+      subtitle="Submit a disaster relief request with GPS or map-pinned coordinates"
       actions={
         <div className="flex flex-wrap gap-2">
           <button
@@ -212,17 +298,17 @@ export default function ReportEmergencyPage() {
             <label className="block text-xs font-medium text-slate-300 mb-1.5">
               <span className="inline-flex items-center gap-1">
                 <MapPin className="w-3.5 h-3.5 text-cyan-400" />
-                Affected Bengaluru Location (Simulated GPS)
+                Affected Area / Locality
               </span>
             </label>
             <select
               value={form.locationName}
-              onChange={(e) => setForm({ ...form, locationName: e.target.value })}
+              onChange={(e) => handleZoneChange(e.target.value)}
               className="w-full px-3 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-blue-500"
             >
               {Object.keys(LOCATIONS).map((loc) => (
                 <option key={loc} value={loc}>
-                  {loc} ({LOCATIONS[loc].lat.toFixed(3)}, {LOCATIONS[loc].lng.toFixed(3)})
+                  {loc}
                 </option>
               ))}
             </select>
@@ -250,6 +336,47 @@ export default function ReportEmergencyPage() {
                 className="w-full px-3 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-blue-500"
               />
             </div>
+          </div>
+
+          {/* Interactive GPS & Map Location Picker */}
+          <div className="sm:col-span-2 space-y-2.5 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-200">
+                  Emergency Coordinates (Optional GPS or Map Pin)
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Location is only requested when you click Detect My Current Location.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleDetectGps}
+                disabled={detectingGps}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold disabled:opacity-50"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                {detectingGps ? 'Detecting GPS...' : 'Detect My Current Location'}
+              </button>
+            </div>
+
+            {gpsError && (
+              <div className="p-3 rounded-lg bg-orange-950/50 border border-orange-500/40 text-xs text-orange-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
+                <span>{gpsError}</span>
+              </div>
+            )}
+
+            <LocationPickerMap
+              latitude={locationState.latitude}
+              longitude={locationState.longitude}
+              locationSource={locationState.locationSource}
+              locationAccuracy={locationState.locationAccuracy}
+              confirmed={locationState.confirmed}
+              onChange={(next) => setLocationState({ ...next, confirmed: false })}
+              onConfirm={() => setLocationState((s) => ({ ...s, confirmed: true }))}
+              heightClass="h-56"
+            />
           </div>
 
           <div className="sm:col-span-2">

@@ -1,5 +1,5 @@
 import { ROAD_CONDITIONS } from '../config/constants.js';
-import { haversineDistanceKm } from '../utils/geo.js';
+import { extractCoords, haversineDistanceKm } from '../utils/geo.js';
 
 // Simulated Bengaluru arterial road conditions (clearly marked simulated, adjustable by Admin for testing)
 const simulatedRoadState = {
@@ -115,10 +115,29 @@ export async function runRouteIntelligenceAgent({
   emergencyCategory
 }) {
   const startedAt = Date.now();
+  const originCoords = extractCoords(warehouse?.coordinates);
+  const destCoords = extractCoords(destinationCoordinates);
+
+  if (!originCoords || !destCoords) {
+    return {
+      success: false,
+      status: 'FAILED',
+      executionTimeMs: Math.max(1, Date.now() - startedAt),
+      inputSummary: `Route check from ${warehouse?.name || 'warehouse'} to ${destinationName}`,
+      decision: 'Route evaluation halted: missing or invalid origin/destination coordinates',
+      errorMessage: 'Cannot calculate route distance: valid coordinates are required for both warehouse and emergency destination.',
+      output: {
+        safetyDisclaimer:
+          'Straight-line distance and simulated corridor estimation require valid lat/lng coordinates.'
+      }
+    };
+  }
+
+  const straightLineDistanceKm = haversineDistanceKm(originCoords, destCoords);
   const candidates = buildCandidateRoutes(
-    warehouse,
+    { ...warehouse, coordinates: originCoords },
     destinationName,
-    destinationCoordinates,
+    destCoords,
     emergencyCategory
   );
 
@@ -188,11 +207,14 @@ export async function runRouteIntelligenceAgent({
         corridors: selectedRoute.corridors,
         waypoints: selectedRoute.waypoints,
         roadCondition: selectedRoute.roadCondition,
+        straightLineDistanceKm,
         distanceKm: selectedRoute.distanceKm,
         estimatedMinutes: selectedRoute.estimatedMinutes,
         routeScore: selectedRoute.routeScore,
-        safetyDisclaimer: 'Simulated road condition assessment. Does not guarantee live road safety.'
+        safetyDisclaimer:
+          'Straight-line Haversine distance is not actual road distance. Simulated road conditions and ETAs do not represent live traffic or GPS routing.'
       },
+      straightLineDistanceKm,
       evaluatedRoutes
     }
   };

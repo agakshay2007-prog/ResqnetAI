@@ -4,6 +4,22 @@ import Vehicle from '../models/Vehicle.js';
 import Notification from '../models/Notification.js';
 import { DELIVERY_STATUSES, ROLES } from '../config/constants.js';
 import { emitToRooms } from '../utils/realtime.js';
+import { haversineDistanceKm } from '../utils/geo.js';
+
+function enrichDeliveryWithLocationInfo(orderDoc) {
+  const obj = typeof orderDoc.toObject === 'function' ? orderDoc.toObject() : { ...orderDoc };
+  const straightLineDistanceKm = haversineDistanceKm(
+    obj.warehouse?.coordinates,
+    obj.destinationCoordinates || obj.emergency?.coordinates
+  );
+  return {
+    ...obj,
+    estimatedStraightLineDistanceKm: straightLineDistanceKm,
+    liveTrackingAvailable: false,
+    liveTrackingNote:
+      'Live vehicle GPS telemetry is not connected; showing emergency coordinates, assigned warehouse, and simulated corridor route.'
+  };
+}
 
 export async function getDeliveries(req, res, next) {
   try {
@@ -17,7 +33,8 @@ export async function getDeliveries(req, res, next) {
     let orders = await ReliefOrder.find(filter)
       .populate({
         path: 'emergency',
-        select: 'title category priority severity locationName affectedPeople reportedBy status'
+        select:
+          'title category priority severity locationName coordinates latitude longitude locationSource locationAccuracy affectedPeople reportedBy status'
       })
       .populate('warehouse', 'name code locationName coordinates')
       .populate('vehicle', 'vehicleId name type capacityUnits assignmentStatus currentLocationName')
@@ -29,7 +46,7 @@ export async function getDeliveries(req, res, next) {
       );
     }
 
-    res.json({ deliveries: orders });
+    res.json({ deliveries: orders.map(enrichDeliveryWithLocationInfo) });
   } catch (err) {
     next(err);
   }
@@ -38,7 +55,10 @@ export async function getDeliveries(req, res, next) {
 export async function getDeliveryById(req, res, next) {
   try {
     const order = await ReliefOrder.findById(req.params.id)
-      .populate('emergency', 'title description category priority severity locationName affectedPeople reportedBy status')
+      .populate(
+        'emergency',
+        'title description category priority severity locationName coordinates latitude longitude locationSource locationAccuracy affectedPeople reportedBy status'
+      )
       .populate('warehouse', 'name code locationName coordinates contactPhone')
       .populate('vehicle', 'vehicleId name type capacityUnits assignmentStatus driverName currentLocationName');
 
@@ -53,7 +73,7 @@ export async function getDeliveryById(req, res, next) {
       return res.status(403).json({ message: 'Access denied to this relief delivery.' });
     }
 
-    res.json({ delivery: order });
+    res.json({ delivery: enrichDeliveryWithLocationInfo(order) });
   } catch (err) {
     next(err);
   }

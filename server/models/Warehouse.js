@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { LOCATION_SOURCES } from '../config/constants.js';
 
 const warehouseSchema = new mongoose.Schema(
   {
@@ -21,8 +22,17 @@ const warehouseSchema = new mongoose.Schema(
       trim: true
     },
     coordinates: {
-      lat: { type: Number, required: true },
-      lng: { type: Number, required: true }
+      lat: { type: Number, required: true, min: -90, max: 90 },
+      lng: { type: Number, required: true, min: -180, max: 180 }
+    },
+    locationSource: {
+      type: String,
+      enum: LOCATION_SOURCES,
+      default: 'MANUAL'
+    },
+    locationUpdatedAt: {
+      type: Date,
+      default: null
     },
     manager: {
       type: mongoose.Schema.Types.ObjectId,

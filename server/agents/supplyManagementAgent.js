@@ -1,9 +1,10 @@
 import Warehouse from '../models/Warehouse.js';
 import Inventory from '../models/Inventory.js';
-import { haversineDistanceKm } from '../utils/geo.js';
+import { extractCoords, haversineDistanceKm } from '../utils/geo.js';
 
 export async function runSupplyManagementAgent({ requiredSupplies, destinationCoordinates, destinationName }) {
   const startedAt = Date.now();
+  const validDestCoords = extractCoords(destinationCoordinates);
 
   const warehouses = await Warehouse.find({ status: { $ne: 'CLOSED' } }).lean();
   if (!warehouses.length) {
@@ -34,7 +35,12 @@ export async function runSupplyManagementAgent({ requiredSupplies, destinationCo
 
   for (const wh of warehouses) {
     const whMap = inventoryByWarehouse.get(String(wh._id)) || new Map();
-    const distanceKm = haversineDistanceKm(wh.coordinates, destinationCoordinates);
+    const validWhCoords = extractCoords(wh.coordinates);
+    const straightLineDistanceKm =
+      validDestCoords && validWhCoords
+        ? haversineDistanceKm(validWhCoords, validDestCoords)
+        : null;
+
     const missingOrShort = [];
     let marginScore = 0;
 
@@ -56,27 +62,33 @@ export async function runSupplyManagementAgent({ requiredSupplies, destinationCo
     }
 
     const canFulfill = missingOrShort.length === 0;
+    const distancePenalty = straightLineDistanceKm !== null ? straightLineDistanceKm * 1.8 : 25;
     const suitabilityScore = canFulfill
-      ? Number((100 - distanceKm * 1.8 + marginScore + (wh.status === 'OPERATIONAL' ? 10 : 0)).toFixed(2))
+      ? Number((100 - distancePenalty + marginScore + (wh.status === 'OPERATIONAL' ? 10 : 0)).toFixed(2))
       : -1;
 
     const diag = {
       warehouseId: wh._id,
       warehouseName: wh.name,
       locationName: wh.locationName,
-      distanceKm,
+      distanceKm: straightLineDistanceKm,
+      straightLineDistanceKm,
       canFulfill,
       suitabilityScore,
       missingOrShort
     };
     warehouseDiagnostics.push(diag);
     if (canFulfill) {
-      candidates.push({ warehouse: wh, distanceKm, suitabilityScore, whMap });
+      candidates.push({
+        warehouse: wh,
+        distanceKm: straightLineDistanceKm,
+        suitabilityScore,
+        whMap
+      });
     }
   }
 
   if (candidates.length === 0) {
-    // Compute network-wide totals for transparent error reporting
     const networkAvailability = requiredSupplies.map((reqItem) => {
       let totalAcrossNetwork = 0;
       let maxSingleWarehouse = 0;
@@ -130,14 +142,21 @@ export async function runSupplyManagementAgent({ requiredSupplies, destinationCo
     };
   });
 
+  const distanceText =
+    selected.distanceKm !== null
+      ? `${selected.distanceKm} km straight-line Haversine distance (not actual road distance)`
+      : 'coordinates unavailable — scored by stock safety margin';
+
+  const selectionExplanation = `Selected ${selected.warehouse.name} (${distanceText}; full stock available with score ${selected.suitabilityScore} across ${candidates.length} eligible hub(s)).`;
+
   return {
     success: true,
-    status: 'SUCCESS',
+    status: validDestCoords ? 'SUCCESS' : 'WARNING',
     executionTimeMs: Math.max(1, Date.now() - startedAt),
     inputSummary: `Checked ${warehouses.length} warehouses for ${requiredSupplies
       .map((s) => `${s.quantity} ${s.item}`)
       .join(', ')}`,
-    decision: `Selected ${selected.warehouse.name} (${selected.distanceKm} km away, score ${selected.suitabilityScore})`,
+    decision: selectionExplanation,
     output: {
       selectedWarehouse: {
         _id: selected.warehouse._id,
@@ -145,8 +164,10 @@ export async function runSupplyManagementAgent({ requiredSupplies, destinationCo
         code: selected.warehouse.code,
         locationName: selected.warehouse.locationName,
         coordinates: selected.warehouse.coordinates,
-        distanceKm: selected.distanceKm
+        distanceKm: selected.distanceKm,
+        straightLineDistanceKm: selected.distanceKm
       },
+      selectionExplanation,
       reservations,
       warehouseDiagnostics
     }

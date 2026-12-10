@@ -8,7 +8,8 @@ import {
   Route,
   Zap,
   RefreshCw,
-  Eye
+  Eye,
+  Crosshair
 } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import BengaluruMap from '../../components/BengaluruMap';
@@ -18,6 +19,7 @@ import { ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { useSocket } from '../../context/SocketContext';
+import { formatLocationSourceLabel } from '../../utils/geo';
 
 export default function AdminCommandCentre() {
   const { addToast } = useToast();
@@ -33,6 +35,8 @@ export default function AdminCommandCentre() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [runningId, setRunningId] = useState(null);
+  const [selectedEmergencyId, setSelectedEmergencyId] = useState(null);
+  const [focusTrigger, setFocusTrigger] = useState(0);
 
   const [modalState, setModalState] = useState({
     open: false,
@@ -207,6 +211,9 @@ export default function AdminCommandCentre() {
             warehouses={warehouses}
             vehicles={vehicles}
             deliveries={deliveries}
+            selectedEmergencyId={selectedEmergencyId}
+            onSelectEmergency={(em) => setSelectedEmergencyId(em._id)}
+            focusTrigger={focusTrigger}
             heightClass="h-[390px]"
           />
         </div>
@@ -281,8 +288,20 @@ export default function AdminCommandCentre() {
               ) : (
                 emergencies.map((em) => {
                   const canCoordinate = ['PENDING', 'APPROVED', 'FAILED'].includes(em.status);
+                  const isSelected = selectedEmergencyId && String(selectedEmergencyId) === String(em._id);
+                  const lat = em.latitude ?? em.coordinates?.lat;
+                  const lng = em.longitude ?? em.coordinates?.lng;
                   return (
-                    <tr key={em._id} className="hover:bg-slate-900/40">
+                    <tr
+                      key={em._id}
+                      onClick={() => {
+                        setSelectedEmergencyId(em._id);
+                        setFocusTrigger((n) => n + 1);
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected ? 'bg-blue-950/35' : 'hover:bg-slate-900/40'
+                      }`}
+                    >
                       <td className="px-4 py-3 font-medium text-white max-w-xs">
                         <div className="truncate">{em.title}</div>
                         <div className="text-[11px] text-slate-400">{em.affectedPeople} affected</div>
@@ -292,7 +311,23 @@ export default function AdminCommandCentre() {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-slate-300">{em.locationName}</td>
+                      <td className="px-4 py-3 text-slate-300">
+                        <div>{em.locationName}</div>
+                        {lat !== undefined && lng !== undefined && (
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {Number(lat).toFixed(3)}, {Number(lng).toFixed(3)} ·{' '}
+                            <span
+                              className={
+                                em.locationSource === 'GPS' || em.locationSource === 'MAP_SELECTION'
+                                  ? 'text-emerald-300'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {formatLocationSourceLabel(em.locationSource)}
+                            </span>
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-slate-300">{em.category}</td>
                       <td className="px-4 py-3">
                         <PriorityBadge priority={em.priority} />
@@ -303,7 +338,20 @@ export default function AdminCommandCentre() {
                       <td className="px-4 py-3">
                         <StatusBadge status={em.status} />
                       </td>
-                      <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                      <td
+                        className="px-4 py-3 text-right space-x-2 whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          onClick={() => {
+                            setSelectedEmergencyId(em._id);
+                            setFocusTrigger((n) => n + 1);
+                          }}
+                          title="Focus emergency on map"
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[11px]"
+                        >
+                          <Crosshair className="w-3.5 h-3.5" /> Focus
+                        </button>
                         {canCoordinate && (
                           <button
                             onClick={() => initiateAiResponse(em)}

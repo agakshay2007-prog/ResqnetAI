@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import {
   EMERGENCY_CATEGORIES,
   EMERGENCY_STATUSES,
+  LOCATION_SOURCES,
   SEVERITIES,
   SUPPLY_ITEMS
 } from '../config/constants.js';
@@ -64,8 +65,34 @@ const emergencySchema = new mongoose.Schema(
       trim: true
     },
     coordinates: {
-      lat: { type: Number, required: true },
-      lng: { type: Number, required: true }
+      lat: { type: Number, required: true, min: -90, max: 90 },
+      lng: { type: Number, required: true, min: -180, max: 180 }
+    },
+    latitude: {
+      type: Number,
+      min: [-90, 'Latitude must be >= -90'],
+      max: [90, 'Latitude must be <= 90'],
+      default: null
+    },
+    longitude: {
+      type: Number,
+      min: [-180, 'Longitude must be >= -180'],
+      max: [180, 'Longitude must be <= 180'],
+      default: null
+    },
+    locationSource: {
+      type: String,
+      enum: LOCATION_SOURCES,
+      default: 'MANUAL'
+    },
+    locationAccuracy: {
+      type: Number,
+      min: 0,
+      default: null
+    },
+    locationUpdatedAt: {
+      type: Date,
+      default: null
     },
     affectedPeople: {
       type: Number,
@@ -118,6 +145,16 @@ const emergencySchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+emergencySchema.pre('validate', function (next) {
+  if (this.latitude !== null && this.latitude !== undefined && this.longitude !== null && this.longitude !== undefined) {
+    this.coordinates = { lat: this.latitude, lng: this.longitude };
+  } else if (this.coordinates && typeof this.coordinates.lat === 'number' && typeof this.coordinates.lng === 'number') {
+    this.latitude = this.coordinates.lat;
+    this.longitude = this.coordinates.lng;
+  }
+  next();
+});
 
 emergencySchema.index({ createdAt: -1 });
 

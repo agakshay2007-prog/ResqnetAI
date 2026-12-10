@@ -1,11 +1,12 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Truck, Warehouse, Clock, CheckCircle2, Route } from 'lucide-react';
+import { Truck, Warehouse, Clock, CheckCircle2, Route, MapPin, Info } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import BengaluruMap from '../../components/BengaluruMap';
 import { StatusBadge } from '../../components/StatusBadges';
 import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
 import api from '../../api/client';
 import { useSocket } from '../../context/SocketContext';
+import { formatLocationSourceLabel, haversineDistanceKm } from '../../utils/geo';
 
 const STEPS = ['PENDING', 'APPROVED', 'ALLOCATED', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED'];
 
@@ -44,15 +45,22 @@ export default function TrackDeliveryPage() {
   return (
     <DashboardLayout
       title="Track Relief Delivery"
-      subtitle="Live simulated progress, assigned warehouse, vehicle & Bengaluru corridor route"
+      subtitle="Emergency location, assigned warehouse, vehicle & simulated route progress"
     >
+      <div className="rounded-xl bg-slate-900/70 border border-slate-800 px-4 py-2.5 flex items-center gap-2 text-xs text-slate-300">
+        <Info className="w-4 h-4 text-cyan-400 shrink-0" />
+        <span>
+          Live vehicle GPS tracking is unavailable in this simulation. Distance estimates use straight-line Haversine distance; route times and corridor states are simulated.
+        </span>
+      </div>
+
       <BengaluruMap
         deliveries={deliveries}
         warehouses={deliveries.map((d) => d.warehouse).filter(Boolean)}
         emergencies={deliveries
           .map((d) =>
             d.emergency
-              ? { ...d.emergency, coordinates: d.destinationCoordinates }
+              ? { ...d.emergency, coordinates: d.destinationCoordinates || d.emergency.coordinates }
               : null
           )
           .filter(Boolean)}
@@ -65,12 +73,17 @@ export default function TrackDeliveryPage() {
       ) : deliveries.length === 0 ? (
         <EmptyBlock
           title="No Relief Deliveries Assigned Yet"
-          description="Once an emergency administrator runs AI Coordination on your request, live route and vehicle tracking will appear here."
+          description="Once an emergency administrator runs AI Coordination on your request, warehouse, vehicle, and route tracking details will appear here."
         />
       ) : (
         <div className="space-y-4">
           {deliveries.map((d) => {
             const currentIdx = STEPS.indexOf(d.status);
+            const destCoords = d.destinationCoordinates || d.emergency?.coordinates;
+            const straightDist =
+              d.estimatedStraightLineDistanceKm ??
+              haversineDistanceKm(d.warehouse?.coordinates, destCoords);
+
             return (
               <div key={d._id} className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -109,14 +122,30 @@ export default function TrackDeliveryPage() {
                   })}
                 </div>
 
-                <div className="grid sm:grid-cols-3 gap-3 text-xs bg-slate-900/60 border border-slate-800 rounded-lg p-3.5">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs bg-slate-900/60 border border-slate-800 rounded-lg p-3.5">
                   <div className="space-y-1">
                     <div className="text-slate-400 flex items-center gap-1">
-                      <Warehouse className="w-3.5 h-3.5 text-blue-400" /> Origin Warehouse
+                      <MapPin className="w-3.5 h-3.5 text-orange-400" /> Emergency Destination
+                    </div>
+                    <div className="font-medium text-white">{d.destinationName}</div>
+                    {destCoords ? (
+                      <div className="text-[11px] font-mono text-slate-400">
+                        {Number(destCoords.lat).toFixed(4)}, {Number(destCoords.lng).toFixed(4)} (
+                        {formatLocationSourceLabel(d.emergency?.locationSource)})
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500">Coordinates unavailable</div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-slate-400 flex items-center gap-1">
+                      <Warehouse className="w-3.5 h-3.5 text-blue-400" /> Selected Warehouse
                     </div>
                     <div className="font-medium text-white">{d.warehouse?.name}</div>
                     <div className="text-slate-400">{d.warehouse?.locationName}</div>
                   </div>
+
                   <div className="space-y-1">
                     <div className="text-slate-400 flex items-center gap-1">
                       <Truck className="w-3.5 h-3.5 text-emerald-400" /> Assigned Vehicle
@@ -127,14 +156,20 @@ export default function TrackDeliveryPage() {
                     <div className="text-slate-400">
                       Payload: {d.allocatedSupplies.map((s) => `${s.quantity} ${s.item}`).join(', ')}
                     </div>
+                    <div className="text-[10px] text-slate-500">Live vehicle GPS unavailable</div>
                   </div>
+
                   <div className="space-y-1">
                     <div className="text-slate-400 flex items-center gap-1">
-                      <Route className="w-3.5 h-3.5 text-cyan-400" /> Selected Route (Simulated)
+                      <Route className="w-3.5 h-3.5 text-cyan-400" /> Distance &amp; Route
                     </div>
-                    <div className="font-medium text-white">{d.routeSummary?.routeName}</div>
-                    <div className="text-slate-400 flex items-center gap-2">
-                      <span>{d.routeSummary?.distanceKm} km</span>
+                    <div className="font-medium text-white">
+                      {straightDist !== null
+                        ? `${straightDist} km straight-line`
+                        : 'Distance unavailable'}
+                    </div>
+                    <div className="text-slate-400 flex items-center gap-2 flex-wrap">
+                      <span>Sim. route: {d.routeSummary?.distanceKm} km</span>
                       <StatusBadge status={d.routeSummary?.roadCondition} />
                     </div>
                   </div>

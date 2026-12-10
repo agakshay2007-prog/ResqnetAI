@@ -194,8 +194,8 @@ VITE_SOCKET_URL=http://localhost:5000
 
 - **Health:** `GET /api/health`
 - **Auth & Profile:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/auth/me`, `GET /api/auth/users` (Admin), `PATCH /api/auth/users/:id` (Admin)
-- **Emergencies:** `POST /api/emergencies`, `GET /api/emergencies`, `GET /api/emergencies/:id`, `PATCH /api/emergencies/:id/status` (Admin)
-- **Warehouses:** `POST /api/warehouses` (Admin), `GET /api/warehouses`, `PATCH /api/warehouses/:id` (Admin)
+- **Emergencies:** `POST /api/emergencies` (supports `coordinates`, `latitude`, `longitude`, `locationSource`, `locationAccuracy`), `GET /api/emergencies`, `GET /api/emergencies/:id`, `PATCH /api/emergencies/:id/status` (Admin)
+- **Warehouses:** `POST /api/warehouses` (Admin), `GET /api/warehouses`, `GET /api/warehouses/nearby?lat=...&lng=...`, `PATCH /api/warehouses/:id` (Admin, including coordinate updates)
 - **Inventory & Transactions:** `GET /api/inventory`, `GET /api/inventory/transactions` (Admin/Warehouse Mgr), `POST /api/inventory` (Admin/Warehouse Mgr), `PATCH /api/inventory/:id` (Admin/Warehouse Mgr), `DELETE /api/inventory/:id` (Admin/Warehouse Mgr)
 - **Vehicles:** `POST /api/vehicles` (Admin), `GET /api/vehicles`, `PATCH /api/vehicles/:id` (Admin)
 - **AI Agents:** `POST /api/agents/coordinate/:emergencyId` (Admin), `GET /api/agents/logs` (Admin/Warehouse Mgr), `GET /api/agents/status` (Admin), `GET /api/agents/road-conditions`, `PATCH /api/agents/road-conditions` (Admin)

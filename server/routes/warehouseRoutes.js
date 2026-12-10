@@ -3,6 +3,7 @@ import { body } from 'express-validator';
 import {
   createWarehouse,
   getWarehouses,
+  getNearbyWarehouses,
   updateWarehouse
 } from '../controllers/warehouseController.js';
 import { protect, authorize } from '../middleware/auth.js';
@@ -25,6 +26,7 @@ router.post(
 );
 
 router.get('/', protect, getWarehouses);
+router.get('/nearby', protect, getNearbyWarehouses);
 router.patch('/:id', protect, authorize(ROLES.ADMIN), updateWarehouse);
 
 export default router;

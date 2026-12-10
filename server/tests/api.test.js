@@ -12,7 +12,9 @@ import { createApp } from '../app.js';
 import { configureSocketIO } from '../server.js';
 import { seedDatabase, seedDatabaseIfEmpty } from '../scripts/seed.js';
 import { runEmergencyDetectionAgent } from '../agents/emergencyDetectionAgent.js';
+import { runRouteIntelligenceAgent } from '../agents/routeIntelligenceAgent.js';
 import { recoverStaleAnalyzingEmergencies } from '../agents/coordinationAgent.js';
+import { haversineDistanceKm } from '../utils/geo.js';
 import Emergency from '../models/Emergency.js';
 import ReliefOrder from '../models/ReliefOrder.js';
 import Vehicle from '../models/Vehicle.js';
@@ -791,4 +793,221 @@ test('24. Security middleware strips MongoDB operators and enforces auth rate li
     }
   }
   assert.equal(hit429, true);
+});
+
+test('25. Emergency creation accepts GPS & MAP_SELECTION coordinates and rejects invalid lat/lng', async () => {
+  // Valid GPS emergency
+  const gpsRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Live GPS Reported Flood',
+      description: 'Submitted with explicit device GPS coordinates.',
+      category: 'Flood',
+      severity: 'HIGH',
+      locationName: 'Electronic City Phase 1',
+      latitude: 12.8465,
+      longitude: 77.6615,
+      locationSource: 'GPS',
+      locationAccuracy: 18,
+      affectedPeople: 12,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 20, unit: 'liters' }],
+      contactInfo: '+91-98450-11223'
+    });
+  assert.equal(gpsRes.status, 201);
+  assert.equal(gpsRes.body.emergency.locationSource, 'GPS');
+  assert.equal(gpsRes.body.emergency.latitude, 12.8465);
+  assert.equal(gpsRes.body.emergency.longitude, 77.6615);
+  assert.equal(gpsRes.body.emergency.locationAccuracy, 18);
+  assert.equal(gpsRes.body.emergency.isSimulated, false);
+
+  // Valid MAP_SELECTION emergency
+  const mapRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Map Pinned Emergency',
+      description: 'Selected on OpenStreetMap picker.',
+      category: 'Road Accident',
+      severity: 'HIGH',
+      locationName: 'Silk Board',
+      coordinates: { lat: 12.9177, lng: 77.6238 },
+      locationSource: 'MAP_SELECTION',
+      affectedPeople: 4,
+      requiredSupplies: [{ item: 'First Aid Kits', quantity: 4, unit: 'kits' }],
+      contactInfo: '+91-98450-11223'
+    });
+  assert.equal(mapRes.status, 201);
+  assert.equal(mapRes.body.emergency.locationSource, 'MAP_SELECTION');
+  assert.equal(mapRes.body.emergency.isSimulated, false);
+
+  // Invalid latitude (> 90)
+  const badLat = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Bad Latitude',
+      description: 'Out of range latitude.',
+      category: 'Flood',
+      locationName: 'Electronic City',
+      latitude: 95.5,
+      longitude: 77.66,
+      affectedPeople: 2,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+      contactInfo: '+91-98450-11223'
+    });
+  assert.equal(badLat.status, 400);
+
+  // Invalid longitude (< -180)
+  const badLng = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Bad Longitude',
+      description: 'Out of range longitude.',
+      category: 'Flood',
+      locationName: 'Electronic City',
+      latitude: 12.84,
+      longitude: -185,
+      affectedPeople: 2,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+      contactInfo: '+91-98450-11223'
+    });
+  assert.equal(badLng.status, 400);
+});
+
+test('26. Emergency creation without coordinates falls back safely & preserves legacy compatibility', async () => {
+  const noCoordRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'No Coordinates Fallback Test',
+      description: 'Omitted coordinates should resolve from zone name.',
+      category: 'Water Shortage',
+      locationName: 'Whitefield',
+      affectedPeople: 10,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 15, unit: 'liters' }],
+      contactInfo: '+91-98450-11223'
+    });
+  assert.equal(noCoordRes.status, 201);
+  assert.equal(noCoordRes.body.emergency.locationSource, 'MANUAL');
+  assert.equal(noCoordRes.body.emergency.coordinates.lat, 12.9698);
+
+  // Legacy emergency inserted without latitude/longitude/locationSource
+  const legacyDoc = await Emergency.collection.insertOne({
+    title: 'Legacy Record Without New Geo Fields',
+    description: 'Simulates pre-Phase-2 emergency document.',
+    category: 'Flood',
+    severity: 'HIGH',
+    priority: 'HIGH',
+    locationName: 'Electronic City',
+    coordinates: { lat: 12.8452, lng: 77.6602 },
+    affectedPeople: 10,
+    requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+    contactInfo: '+91-98450-11223',
+    status: 'PENDING',
+    reportedBy: new mongoose.Types.ObjectId(),
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+
+  const coordLegacy = await request(app)
+    .post(`/api/agents/coordinate/${legacyDoc.insertedId}`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(coordLegacy.status, 200);
+  assert.equal(coordLegacy.body.emergency.status, 'ALLOCATED');
+});
+
+test('27. Warehouse coordinate updates validate ranges and nearby endpoint sorts by Haversine distance', async () => {
+  const warehouses = await Warehouse.find().lean();
+  const targetWh = warehouses[0];
+
+  const badPatch = await request(app)
+    .patch(`/api/warehouses/${targetWh._id}`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ latitude: 120, longitude: 77.6 });
+  assert.equal(badPatch.status, 400);
+
+  const okPatch = await request(app)
+    .patch(`/api/warehouses/${targetWh._id}`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ latitude: 12.846, longitude: 77.661, locationSource: 'MAP_SELECTION' });
+  assert.equal(okPatch.status, 200);
+  assert.equal(okPatch.body.warehouse.coordinates.lat, 12.846);
+  assert.equal(okPatch.body.warehouse.locationSource, 'MAP_SELECTION');
+
+  const nearbyRes = await request(app)
+    .get('/api/warehouses/nearby?lat=12.8452&lng=77.6602')
+    .set('Authorization', `Bearer ${citizenToken}`);
+  assert.equal(nearbyRes.status, 200);
+  assert.ok(nearbyRes.body.distanceMethod.includes('Haversine'));
+  assert.ok(nearbyRes.body.warehouses.length >= 3);
+  for (let i = 1; i < nearbyRes.body.warehouses.length; i += 1) {
+    assert.ok(
+      nearbyRes.body.warehouses[i - 1].straightLineDistanceKm <=
+        nearbyRes.body.warehouses[i].straightLineDistanceKm
+    );
+  }
+});
+
+test('28. Haversine accuracy and Route Intelligence missing/invalid coordinate safety', async () => {
+  const ec = { lat: 12.8452, lng: 77.6602 };
+  const wf = { lat: 12.9698, lng: 77.75 };
+  const dist = haversineDistanceKm(ec, wf);
+  // Real straight-line distance between Electronic City and Whitefield is ~16.9 km
+  assert.ok(dist > 16 && dist < 18, `Expected ~16.9 km, got ${dist}`);
+  assert.equal(haversineDistanceKm(ec, { lat: 999, lng: 77 }), null);
+
+  const badRoute = await runRouteIntelligenceAgent({
+    warehouse: { name: 'Test Hub', locationName: 'EC', coordinates: null },
+    destinationName: 'Target',
+    destinationCoordinates: ec,
+    priority: 'HIGH',
+    emergencyCategory: 'Flood'
+  });
+  assert.equal(badRoute.success, false);
+  assert.equal(badRoute.status, 'FAILED');
+});
+
+test('29. Unauthorized location access blocks other citizens and public health exposes no coordinates', async () => {
+  // Register a second citizen
+  const secondCitizen = await request(app).post('/api/auth/register').send({
+    name: 'Other Citizen',
+    email: 'othercitizen@resqnet.ai',
+    password: 'Password@123',
+    location: 'Koramangala'
+  });
+  assert.equal(secondCitizen.status, 201);
+  const otherToken = secondCitizen.body.token;
+
+  // Citizen 1 creates a GPS emergency
+  const emRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Private GPS Location Emergency',
+      description: 'Contains exact citizen GPS coordinates.',
+      category: 'Medical Emergency',
+      locationName: 'Electronic City',
+      latitude: 12.845,
+      longitude: 77.66,
+      locationSource: 'GPS',
+      affectedPeople: 2,
+      requiredSupplies: [{ item: 'Medical Kits', quantity: 2, unit: 'kits' }],
+      contactInfo: '+91-98450-99999'
+    });
+  assert.equal(emRes.status, 201);
+
+  // Citizen 2 cannot fetch Citizen 1's emergency location details
+  const forbidden = await request(app)
+    .get(`/api/emergencies/${emRes.body.emergency._id}`)
+    .set('Authorization', `Bearer ${otherToken}`);
+  assert.equal(forbidden.status, 403);
+
+  // Public /api/health exposes no coordinates
+  const health = await request(app).get('/api/health');
+  assert.equal(health.status, 200);
+  const healthJson = JSON.stringify(health.body);
+  assert.equal(healthJson.includes('latitude'), false);
+  assert.equal(healthJson.includes('12.845'), false);
 });

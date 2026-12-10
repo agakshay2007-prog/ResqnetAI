@@ -11,6 +11,7 @@ import { validateRequest } from '../middleware/errorHandler.js';
 import {
   EMERGENCY_CATEGORIES,
   EMERGENCY_STATUSES,
+  LOCATION_SOURCES,
   ROLES,
   SEVERITIES,
   SUPPLY_ITEMS
@@ -28,6 +29,7 @@ router.post(
     body('category').isIn(EMERGENCY_CATEGORIES).withMessage('Invalid emergency category'),
     body('severity').optional().isIn(SEVERITIES).withMessage('Invalid severity level'),
     body('locationName').trim().notEmpty().withMessage('Location is required'),
+    body('locationSource').optional().isIn(LOCATION_SOURCES).withMessage('Invalid location source'),
     body('affectedPeople').isInt({ min: 1 }).withMessage('Affected people must be at least 1'),
     body('requiredSupplies').isArray({ min: 1 }).withMessage('At least one supply item is required'),
     body('requiredSupplies.*.item').isIn(SUPPLY_ITEMS).withMessage('Invalid supply item requested'),

@@ -3,7 +3,7 @@ import Notification from '../models/Notification.js';
 import ReliefOrder from '../models/ReliefOrder.js';
 import AgentExecution from '../models/AgentExecution.js';
 import { ROLES, SUPPLY_UNITS } from '../config/constants.js';
-import { resolveCoordinates } from '../utils/geo.js';
+import { resolveEmergencyLocation } from '../utils/geo.js';
 import { emitToRooms } from '../utils/realtime.js';
 import { runEmergencyDetectionAgent } from '../agents/emergencyDetectionAgent.js';
 
@@ -16,12 +16,24 @@ export async function createEmergency(req, res, next) {
       severity,
       locationName,
       coordinates,
+      latitude,
+      longitude,
+      locationSource,
+      locationAccuracy,
       affectedPeople,
       requiredSupplies,
       contactInfo
     } = req.body;
 
-    const resolvedCoords = resolveCoordinates(locationName, coordinates);
+    const locationData = resolveEmergencyLocation({
+      locationName,
+      coordinates,
+      latitude,
+      longitude,
+      locationSource,
+      locationAccuracy
+    });
+
     const normalizedSupplies = requiredSupplies.map((s) => ({
       item: s.item,
       quantity: Number(s.quantity),
@@ -35,13 +47,13 @@ export async function createEmergency(req, res, next) {
       severity: severity || 'MEDIUM',
       priority: severity || 'MEDIUM',
       locationName,
-      coordinates: resolvedCoords,
+      ...locationData,
       affectedPeople: Number(affectedPeople) || 1,
       requiredSupplies: normalizedSupplies,
       contactInfo,
       reportedBy: req.user._id,
       status: 'PENDING',
-      isSimulated: true
+      isSimulated: locationData.locationSource === 'SEEDED'
     });
 
     // Run lightweight triage detection on submission so initial priority reflects risk
