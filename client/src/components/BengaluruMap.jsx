@@ -232,7 +232,7 @@ export default function BengaluruMap({
   const toggleLayer = (key) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
 
   return (
-    <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#0B1120]">
+    <div className="relative z-0 isolate rounded-xl overflow-hidden border border-slate-800 bg-[#0B1120]">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-900/90 border-b border-slate-800">
         <div className="flex items-center gap-3 text-xs flex-wrap">
           <span className="font-semibold text-slate-200">Bengaluru Operations Map</span>

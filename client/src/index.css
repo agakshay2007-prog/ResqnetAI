@@ -23,8 +23,11 @@
   }
 }
 
-/* Clean dark styling for Leaflet popups */
+/* Clean dark styling for Leaflet popups and isolated stacking context */
 .leaflet-container {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
   background: #0b1120;
   font-family: 'Inter', system-ui, sans-serif;
 }

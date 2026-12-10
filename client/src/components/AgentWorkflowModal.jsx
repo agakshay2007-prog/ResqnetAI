@@ -12,8 +12,12 @@ export default function AgentWorkflowModal({ open, onClose, title, logs = [], re
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#0B1120] border border-slate-700 rounded-xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[1200] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+    >
+      <div className="bg-[#0B1120] border border-slate-700 rounded-xl max-w-3xl w-full max-h-[90vh] my-auto flex flex-col shadow-2xl">
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Bot className="w-5 h-5 text-cyan-400" />
