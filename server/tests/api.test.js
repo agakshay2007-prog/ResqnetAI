@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import request from 'supertest';
 import mongoose from 'mongoose';
+import { Server as SocketIOServer } from 'socket.io';
+import { io as SocketClient } from 'socket.io-client';
 import { connectDB, disconnectDB } from '../config/db.js';
+import { buildCorsOptions } from '../config/cors.js';
+import { getJwtSecret } from '../middleware/auth.js';
 import { createApp } from '../app.js';
 import { seedDatabase } from '../scripts/seed.js';
 import Vehicle from '../models/Vehicle.js';
@@ -175,7 +180,11 @@ test('7. Inventory updates work for assigned warehouse manager and block cross-w
   assert.equal(crossRes.status, 403);
 });
 
-test('8 & 9. Agent execution & vehicle assignment log all 5 agents and prevent duplicate assignment', async () => {
+test('8 & 9. Agent execution, inventory deduction, & vehicle assignment prevent duplicate dispatch', async () => {
+  const totalWaterBefore = (
+    await Inventory.find({ itemName: 'Drinking Water' }).lean()
+  ).reduce((s, i) => s + i.quantity, 0);
+
   const res = await request(app)
     .post(`/api/agents/coordinate/${createdEmergencyId}`)
     .set('Authorization', `Bearer ${adminToken}`);
@@ -185,6 +194,11 @@ test('8 & 9. Agent execution & vehicle assignment log all 5 agents and prevent d
   assert.equal(res.body.emergency.status, 'ALLOCATED');
   assert.ok(res.body.reliefOrder);
   assert.equal(res.body.logs.length, 5);
+
+  const totalWaterAfter = (
+    await Inventory.find({ itemName: 'Drinking Water' }).lean()
+  ).reduce((s, i) => s + i.quantity, 0);
+  assert.equal(totalWaterAfter, totalWaterBefore - 50);
 
   const agentNames = res.body.logs.map((l) => l.agentName);
   assert.deepEqual(agentNames, [
@@ -308,4 +322,162 @@ test('12. Unavailable vehicle handling fails cleanly without deducting inventory
   // Verify logs exist for this failed run
   const logsCount = await AgentExecution.countDocuments({ emergency: emRes.body.emergency._id });
   assert.equal(logsCount, 5);
+});
+
+test('13. Concurrent dispatch prevents duplicate vehicle assignment when only 1 vehicle is available', async () => {
+  // Make exactly 1 vehicle available
+  await Vehicle.updateMany({}, { $set: { isAvailable: false, assignmentStatus: 'MAINTENANCE' } });
+  const singleVehicle = await Vehicle.findOne({ capacityUnits: { $gte: 100 } });
+  await Vehicle.findByIdAndUpdate(singleVehicle._id, {
+    $set: { isAvailable: true, assignmentStatus: 'AVAILABLE', assignedEmergency: null }
+  });
+
+  const [em1, em2] = await Promise.all([
+    request(app)
+      .post('/api/emergencies')
+      .set('Authorization', `Bearer ${citizenToken}`)
+      .send({
+        title: 'Concurrent Dispatch Test 1',
+        description: 'Concurrent flood relief A',
+        category: 'Flood',
+        severity: 'HIGH',
+        locationName: 'Electronic City',
+        affectedPeople: 15,
+        requiredSupplies: [{ item: 'Drinking Water', quantity: 20, unit: 'liters' }],
+        contactInfo: '+91-98450-11111'
+      }),
+    request(app)
+      .post('/api/emergencies')
+      .set('Authorization', `Bearer ${citizenToken}`)
+      .send({
+        title: 'Concurrent Dispatch Test 2',
+        description: 'Concurrent flood relief B',
+        category: 'Flood',
+        severity: 'HIGH',
+        locationName: 'Electronic City',
+        affectedPeople: 15,
+        requiredSupplies: [{ item: 'Drinking Water', quantity: 20, unit: 'liters' }],
+        contactInfo: '+91-98450-22222'
+      })
+  ]);
+
+  const [c1, c2] = await Promise.all([
+    request(app)
+      .post(`/api/agents/coordinate/${em1.body.emergency._id}`)
+      .set('Authorization', `Bearer ${adminToken}`),
+    request(app)
+      .post(`/api/agents/coordinate/${em2.body.emergency._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+  ]);
+
+  const statuses = [c1.status, c2.status].sort();
+  assert.deepEqual(statuses, [200, 422]);
+});
+
+test('14. Socket.IO connection and real-time workflow event broadcast', async () => {
+  // Restore fleet availability
+  await Vehicle.updateMany({}, { $set: { isAvailable: true, assignmentStatus: 'AVAILABLE', assignedEmergency: null } });
+
+  const httpServer = http.createServer();
+  const io = new SocketIOServer(httpServer, { cors: buildCorsOptions() });
+  io.on('connection', (socket) => {
+    socket.emit('system:connected', {
+      message: 'Connected to RESQNET AI real-time command stream (simulated data).',
+      timestamp: new Date().toISOString()
+    });
+  });
+  const socketApp = createApp({ io, dbMode: 'memory' });
+  httpServer.on('request', socketApp);
+
+  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = httpServer.address();
+
+  const clientSocket = SocketClient(`http://127.0.0.1:${port}`, {
+    transports: ['websocket']
+  });
+
+  try {
+    const connectedMsg = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Socket system:connected timeout')), 5000);
+      clientSocket.on('system:connected', (payload) => {
+        clearTimeout(t);
+        resolve(payload);
+      });
+    });
+    assert.ok(connectedMsg.message.includes('RESQNET AI'));
+
+    const workflowEventPromise = new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Socket workflow:completed timeout')), 5000);
+      clientSocket.on('workflow:completed', (payload) => {
+        clearTimeout(t);
+        resolve(payload);
+      });
+    });
+
+    const emRes = await request(socketApp)
+      .post('/api/emergencies')
+      .set('Authorization', `Bearer ${citizenToken}`)
+      .send({
+        title: 'Socket.IO Live Coordination Test',
+        description: 'Verifying real-time broadcast on workflow completion',
+        category: 'Flood',
+        severity: 'HIGH',
+        locationName: 'Electronic City',
+        affectedPeople: 10,
+        requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+        contactInfo: '+91-98450-33333'
+      });
+    assert.equal(emRes.status, 201);
+
+    const coordRes = await request(socketApp)
+      .post(`/api/agents/coordinate/${emRes.body.emergency._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(coordRes.status, 200);
+
+    const eventPayload = await workflowEventPromise;
+    assert.equal(eventPayload.reliefOrder.orderNumber, coordRes.body.reliefOrder.orderNumber);
+  } finally {
+    clientSocket.disconnect();
+    await new Promise((resolve) => io.close(resolve));
+  }
+});
+
+test('15. Production configuration guards reject missing secrets and enforce CORS', async () => {
+  const prevEnv = process.env.NODE_ENV;
+  const prevUri = process.env.MONGODB_URI;
+  const prevSecret = process.env.JWT_SECRET;
+  const prevClient = process.env.CLIENT_URL;
+  const prevMem = process.env.USE_IN_MEMORY_DB;
+
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.MONGODB_URI;
+    delete process.env.JWT_SECRET;
+    delete process.env.USE_IN_MEMORY_DB;
+    process.env.CLIENT_URL = 'https://resqnet-ai.vercel.app';
+
+    await assert.rejects(() => connectDB(), /MONGODB_URI is required in production/);
+    assert.throws(() => getJwtSecret(), /JWT_SECRET must be set/);
+
+    const corsOpts = buildCorsOptions();
+    await new Promise((resolve, reject) => {
+      corsOpts.origin('https://resqnet-ai.vercel.app', (err, allowed) => {
+        if (err || !allowed) return reject(err || new Error('Expected origin allowed'));
+        resolve();
+      });
+    });
+
+    await new Promise((resolve, reject) => {
+      corsOpts.origin('https://malicious-site.example.com', (err) => {
+        if (err && err.message.includes('CORS policy blocked')) return resolve();
+        reject(new Error('Expected unauthorized origin to be blocked'));
+      });
+    });
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+    process.env.MONGODB_URI = prevUri;
+    process.env.JWT_SECRET = prevSecret;
+    process.env.CLIENT_URL = prevClient;
+    process.env.USE_IN_MEMORY_DB = prevMem;
+  }
 });

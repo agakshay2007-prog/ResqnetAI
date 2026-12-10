@@ -68,5 +68,6 @@ const agentExecutionSchema = new mongoose.Schema(
 );
 
 agentExecutionSchema.index({ createdAt: -1 });
+agentExecutionSchema.index({ createdAt: -1, stepOrder: 1 });
 
 export default mongoose.model('AgentExecution', agentExecutionSchema);

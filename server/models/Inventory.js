@@ -48,5 +48,6 @@ const inventorySchema = new mongoose.Schema(
 );
 
 inventorySchema.index({ warehouse: 1, itemName: 1 }, { unique: true });
+inventorySchema.index({ itemName: 1 });
 
 export default mongoose.model('Inventory', inventorySchema);

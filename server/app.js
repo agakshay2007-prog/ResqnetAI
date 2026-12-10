@@ -14,34 +14,19 @@ import deliveryRoutes from './routes/deliveryRoutes.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { buildCorsOptions } from './config/cors.js';
 
 export function createApp({ io = null, dbMode = 'unknown' } = {}) {
   const app = express();
 
-  const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-
+  app.set('trust proxy', 1);
   app.use(helmet({ crossOriginResourcePolicy: false }));
-  app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
-          return callback(null, true);
-        }
-        // Allow Vercel preview URLs if configured or localhost in dev
-        if (origin.endsWith('.vercel.app') || origin.startsWith('http://localhost:')) {
-          return callback(null, true);
-        }
-        return callback(new Error(`CORS blocked for origin: ${origin}`));
-      },
-      credentials: true
-    })
-  );
+  app.use(cors(buildCorsOptions()));
 
   app.use(express.json({ limit: '1mb' }));
-  if (process.env.NODE_ENV !== 'test') {
+  if (process.env.NODE_ENV === 'production') {
+    app.use(morgan('combined'));
+  } else if (process.env.NODE_ENV !== 'test') {
     app.use(morgan('dev'));
   }
 
@@ -58,11 +43,13 @@ export function createApp({ io = null, dbMode = 'unknown' } = {}) {
       2: 'connecting',
       3: 'disconnecting'
     };
-    res.json({
-      status: 'ok',
+    const isConnected = mongoose.connection.readyState === 1;
+    res.status(isConnected ? 200 : 503).json({
+      status: isConnected ? 'ok' : 'degraded',
       service: 'RESQNET AI Backend',
       database: dbStateMap[mongoose.connection.readyState] || 'unknown',
       dbMode,
+      environment: process.env.NODE_ENV || 'development',
       simulationNotice: 'Hackathon simulation environment. Data is simulated.',
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString()

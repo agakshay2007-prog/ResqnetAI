@@ -12,7 +12,16 @@ export function validateRequest(req, res, next) {
 }
 
 export function errorHandler(err, req, res, next) {
-  console.error('[API Error]', err);
+  const isProd = process.env.NODE_ENV === 'production';
+  if (isProd) {
+    console.error(`[API Error] ${req.method} ${req.originalUrl}: ${err.message}`);
+  } else {
+    console.error('[API Error]', err);
+  }
+
+  if (err.message?.startsWith('CORS policy blocked')) {
+    return res.status(403).json({ message: err.message });
+  }
 
   if (err.name === 'ValidationError') {
     const messages = Object.values(err.errors).map((e) => e.message);
@@ -30,6 +39,6 @@ export function errorHandler(err, req, res, next) {
 
   const status = err.statusCode || 500;
   res.status(status).json({
-    message: err.message || 'Internal server error'
+    message: isProd && status === 500 ? 'Internal server error' : err.message || 'Internal server error'
   });
 }

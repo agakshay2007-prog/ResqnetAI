@@ -37,10 +37,9 @@ export async function getDashboardAnalytics(req, res, next) {
       AgentExecution.aggregate([
         {
           $group: {
-            _id: '$agentName',
+            _id: { agentName: '$agentName', status: '$status' },
             runs: { $sum: 1 },
-            avgTimeMs: { $avg: '$executionTimeMs' },
-            failures: { $sum: { $cond: [{ $eq: ['$status', 'FAILED'] }, 1, 0] } }
+            totalTimeMs: { $sum: '$executionTimeMs' }
           }
         }
       ]),
@@ -78,10 +77,23 @@ export async function getDashboardAnalytics(req, res, next) {
         categoryBreakdown: categoryBreakdown.map((c) => ({ name: c._id, count: c.count })),
         severityBreakdown: severityBreakdown.map((s) => ({ name: s._id, count: s.count })),
         supplyByItem,
-        agentPerformance: agentPerformance.map((a) => ({
-          agentName: a._id,
+        agentPerformance: Object.values(
+          agentPerformance.reduce((acc, row) => {
+            const name = row._id?.agentName || 'Unknown Agent';
+            if (!acc[name]) {
+              acc[name] = { agentName: name, runs: 0, totalTimeMs: 0, failures: 0 };
+            }
+            acc[name].runs += row.runs || 0;
+            acc[name].totalTimeMs += row.totalTimeMs || 0;
+            if (row._id?.status === 'FAILED') {
+              acc[name].failures += row.runs || 0;
+            }
+            return acc;
+          }, {})
+        ).map((a) => ({
+          agentName: a.agentName,
           runs: a.runs,
-          avgTimeMs: Math.round(a.avgTimeMs || 0),
+          avgTimeMs: a.runs > 0 ? Math.round(a.totalTimeMs / a.runs) : 0,
           failures: a.failures
         }))
       },

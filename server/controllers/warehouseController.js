@@ -34,19 +34,18 @@ export async function getWarehouses(req, res, next) {
       .sort({ name: 1 })
       .lean();
 
-    const inventoryAgg = await Inventory.aggregate([
-      {
-        $group: {
-          _id: '$warehouse',
-          totalUnits: { $sum: '$quantity' },
-          itemCount: { $sum: 1 },
-          lowStockItems: {
-            $sum: { $cond: [{ $lte: ['$quantity', '$minThreshold'] }, 1, 0] }
-          }
-        }
+    const inventoryDocs = await Inventory.find({}, 'warehouse quantity minThreshold').lean();
+    const statsMap = new Map();
+    for (const inv of inventoryDocs) {
+      const key = String(inv.warehouse);
+      const curr = statsMap.get(key) || { totalUnits: 0, itemCount: 0, lowStockItems: 0 };
+      curr.totalUnits += inv.quantity || 0;
+      curr.itemCount += 1;
+      if ((inv.quantity || 0) <= (inv.minThreshold || 0)) {
+        curr.lowStockItems += 1;
       }
-    ]);
-    const statsMap = new Map(inventoryAgg.map((a) => [String(a._id), a]));
+      statsMap.set(key, curr);
+    }
 
     const enriched = warehouses.map((wh) => ({
       ...wh,

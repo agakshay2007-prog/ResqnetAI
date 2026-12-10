@@ -1,6 +1,11 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+const API_BASE_URL = configuredApiUrl || (import.meta.env.DEV ? '/api' : '');
+
+if (!API_BASE_URL && import.meta.env.PROD) {
+  console.error('[RESQNET AI] VITE_API_URL environment variable is not configured.');
+}
 
 const api = axios.create({
   baseURL: API_BASE_URL,

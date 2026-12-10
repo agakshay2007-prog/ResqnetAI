@@ -3,12 +3,27 @@ import { io } from 'socket.io-client';
 
 const SocketContext = createContext(null);
 
+function resolveSocketUrl() {
+  const explicit = import.meta.env.VITE_SOCKET_URL?.trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+
+  const apiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+  if (apiUrl) return apiUrl.replace(/\/api$/, '');
+
+  // In Vite development, undefined connects to same origin and proxies /socket.io
+  return undefined;
+}
+
 export function SocketProvider({ children }) {
   const [socket, setSocket] = useState(null);
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+    const socketUrl = resolveSocketUrl();
+    if (!socketUrl && import.meta.env.PROD) {
+      return undefined;
+    }
+
     const s = io(socketUrl, {
       transports: ['websocket', 'polling'],
       autoConnect: true

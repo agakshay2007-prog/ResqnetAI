@@ -3,19 +3,19 @@ services:
     name: resqnet-ai-backend
     runtime: node
     rootDir: server
-    buildCommand: npm install
+    buildCommand: npm install --omit=dev
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 5000
       - key: MONGODB_URI
         sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: CLIENT_URL
         sync: false
+      - key: ALLOW_VERCEL_PREVIEWS
+        value: "false"
       - key: GEMINI_API_KEY
         sync: false

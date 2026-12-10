@@ -2,26 +2,26 @@ import 'dotenv/config';
 import http from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { connectDB } from './config/db.js';
+import { buildCorsOptions } from './config/cors.js';
+import { getJwtSecret } from './middleware/auth.js';
 import { createApp } from './app.js';
 import { seedDatabaseIfEmpty } from './scripts/seed.js';
 
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT) || 5000;
+const HOST = '0.0.0.0';
 
 async function startServer() {
+  // Fail fast in production if required secrets are missing
+  getJwtSecret();
+
+  // Wait for database connection before accepting traffic
   const { mode } = await connectDB();
   await seedDatabaseIfEmpty();
 
   const httpServer = http.createServer();
-  const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
-    .split(',')
-    .map((o) => o.trim());
-
   const io = new SocketIOServer(httpServer, {
-    cors: {
-      origin: allowedOrigins,
-      methods: ['GET', 'POST', 'PATCH'],
-      credentials: true
-    }
+    cors: buildCorsOptions(),
+    transports: ['websocket', 'polling']
   });
 
   io.on('connection', (socket) => {
@@ -34,12 +34,16 @@ async function startServer() {
   const app = createApp({ io, dbMode: mode });
   httpServer.on('request', app);
 
-  httpServer.listen(PORT, () => {
-    console.log(`[Server] RESQNET AI running on http://localhost:${PORT} (DB mode: ${mode})`);
+  httpServer.listen(PORT, HOST, () => {
+    console.log(
+      `[Server] RESQNET AI listening on http://${HOST}:${PORT} (env: ${
+        process.env.NODE_ENV || 'development'
+      }, db: ${mode})`
+    );
   });
 }
 
 startServer().catch((err) => {
-  console.error('[Startup Error]', err);
+  console.error('[Startup Error]', err.message);
   process.exit(1);
 });

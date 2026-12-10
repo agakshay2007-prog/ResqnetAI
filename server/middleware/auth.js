@@ -1,7 +1,18 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 
-const getJwtSecret = () => process.env.JWT_SECRET || 'resqnet_dev_fallback_secret_change_in_prod';
+export function getJwtSecret() {
+  const secret = process.env.JWT_SECRET?.trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!secret || secret.startsWith('replace_with_') || secret.length < 16) {
+      throw new Error(
+        '[Auth] JWT_SECRET must be set to a strong secret (>= 16 chars) in production.'
+      );
+    }
+    return secret;
+  }
+  return secret || 'resqnet_dev_fallback_secret_only_for_local';
+}
 
 export function signToken(user) {
   return jwt.sign(
