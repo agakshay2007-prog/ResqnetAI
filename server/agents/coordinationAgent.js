@@ -32,13 +32,54 @@ function emitUpdate(io, event, payload) {
   }
 }
 
+const DEFAULT_LOCK_TIMEOUT_MS = 60_000;
+
+export async function recoverStaleAnalyzingEmergencies(lockTimeoutMs = 0) {
+  const query = { status: 'ANALYZING' };
+  if (lockTimeoutMs > 0) {
+    query.analyzingStartedAt = { $lte: new Date(Date.now() - lockTimeoutMs) };
+  }
+
+  const stuck = await Emergency.find(query).lean();
+  let recoveredCount = 0;
+
+  for (const em of stuck) {
+    const existingOrder = await ReliefOrder.findOne({ emergency: em._id }).lean();
+    if (existingOrder) {
+      await Emergency.findByIdAndUpdate(em._id, {
+        $set: { status: existingOrder.status, analyzingStartedAt: null }
+      });
+    } else {
+      await Emergency.findByIdAndUpdate(em._id, {
+        $set: {
+          status: 'FAILED',
+          analyzingStartedAt: null,
+          'aiAnalysis.lastRunAt': new Date(),
+          'aiAnalysis.failureReason': 'Coordination interrupted by server restart or timeout. Safe to retry.'
+        }
+      });
+    }
+    recoveredCount += 1;
+  }
+  return recoveredCount;
+}
+
 export async function runCoordinationWorkflow({ emergencyId, triggeredByUser, io }) {
   const workflowStartedAt = Date.now();
   const workflowRunId = `WF-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const lockTimeoutMs = Number(process.env.ANALYSIS_LOCK_TIMEOUT_MS) || DEFAULT_LOCK_TIMEOUT_MS;
+  const staleCutoff = new Date(Date.now() - lockTimeoutMs);
 
   const emergency = await Emergency.findOneAndUpdate(
-    { _id: emergencyId, status: { $in: ['PENDING', 'APPROVED', 'FAILED'] } },
-    { $set: { status: 'ANALYZING' } },
+    {
+      _id: emergencyId,
+      $or: [
+        { status: { $in: ['PENDING', 'APPROVED', 'FAILED'] } },
+        { status: 'ANALYZING', analyzingStartedAt: { $lte: staleCutoff } },
+        { status: 'ANALYZING', analyzingStartedAt: null }
+      ]
+    },
+    { $set: { status: 'ANALYZING', analyzingStartedAt: new Date() } },
     { new: true }
   );
 
@@ -56,6 +97,17 @@ export async function runCoordinationWorkflow({ emergencyId, triggeredByUser, io
         ? `Emergency already has an active relief order (${existingOrder.orderNumber}).`
         : `Emergency is currently in "${existing.status}" state and cannot be re-coordinated.`
     );
+    err.statusCode = 409;
+    throw err;
+  }
+
+  // Crash-idempotency guard: if a prior run crashed after creating ReliefOrder but before updating Emergency
+  const priorOrder = await ReliefOrder.findOne({ emergency: emergency._id }).populate('warehouse vehicle');
+  if (priorOrder) {
+    await Emergency.findByIdAndUpdate(emergency._id, {
+      $set: { status: priorOrder.status, analyzingStartedAt: null }
+    });
+    const err = new Error(`Emergency already has an active relief order (${priorOrder.orderNumber}).`);
     err.statusCode = 409;
     throw err;
   }
@@ -241,6 +293,7 @@ export async function runCoordinationWorkflow({ emergencyId, triggeredByUser, io
     });
 
     emergency.status = 'ALLOCATED';
+    emergency.analyzingStartedAt = null;
     await emergency.save();
 
     // STEP 5: Coordination Agent Summary
@@ -358,6 +411,7 @@ async function handleWorkflowFailure({
   io
 }) {
   emergency.status = 'FAILED';
+  emergency.analyzingStartedAt = null;
   emergency.aiAnalysis = {
     ...(emergency.aiAnalysis || {}),
     lastRunAt: new Date(),

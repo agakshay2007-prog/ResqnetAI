@@ -91,6 +91,10 @@ const emergencySchema = new mongoose.Schema(
       default: 'PENDING',
       index: true
     },
+    analyzingStartedAt: {
+      type: Date,
+      default: null
+    },
     reportedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

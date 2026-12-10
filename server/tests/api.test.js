@@ -11,6 +11,7 @@ import { getJwtSecret } from '../middleware/auth.js';
 import { createApp } from '../app.js';
 import { seedDatabase, seedDatabaseIfEmpty } from '../scripts/seed.js';
 import { runEmergencyDetectionAgent } from '../agents/emergencyDetectionAgent.js';
+import { recoverStaleAnalyzingEmergencies } from '../agents/coordinationAgent.js';
 import Emergency from '../models/Emergency.js';
 import ReliefOrder from '../models/ReliefOrder.js';
 import Vehicle from '../models/Vehicle.js';
@@ -242,12 +243,26 @@ test('10. Successful delivery workflow progresses to DELIVERED and releases vehi
   assert.equal(transit.status, 200);
   assert.equal(transit.body.delivery.status, 'IN_TRANSIT');
 
+  // Backward status transition must be rejected (400)
+  const backwardRes = await request(app)
+    .patch(`/api/deliveries/${createdOrderId}/status`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ status: 'DISPATCHED' });
+  assert.equal(backwardRes.status, 400);
+
   const delivered = await request(app)
     .patch(`/api/deliveries/${createdOrderId}/status`)
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ status: 'DELIVERED' });
   assert.equal(delivered.status, 200);
   assert.equal(delivered.body.delivery.status, 'DELIVERED');
+
+  // Terminal DELIVERED state cannot be moved backwards (409)
+  const postDelivered = await request(app)
+    .patch(`/api/deliveries/${createdOrderId}/status`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ status: 'IN_TRANSIT' });
+  assert.equal(postDelivered.status, 409);
 
   // Vehicle should be released back to AVAILABLE
   const veh = await Vehicle.findById(assignedVehicleId);
@@ -587,4 +602,63 @@ test('19. seedDatabaseIfEmpty does not duplicate records on repeated calls', asy
   await seedDatabaseIfEmpty();
   const afterEmergencies = await Emergency.countDocuments();
   assert.equal(afterEmergencies, beforeEmergencies);
+});
+
+test('20. Stale ANALYZING emergency lock recovers safely without blocking retries or creating duplicates', async () => {
+  const emRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Crash Lock Recovery Test',
+      description: 'Simulates emergency left in ANALYZING state after server crash.',
+      category: 'Flood',
+      severity: 'HIGH',
+      locationName: 'Electronic City',
+      affectedPeople: 10,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+      contactInfo: '+91-98450-66666'
+    });
+  assert.equal(emRes.status, 201);
+  const eid = emRes.body.emergency._id;
+
+  // Fresh active ANALYZING lock must block concurrent request (409)
+  await Emergency.findByIdAndUpdate(eid, {
+    $set: { status: 'ANALYZING', analyzingStartedAt: new Date() }
+  });
+  const activeBlocked = await request(app)
+    .post(`/api/agents/coordinate/${eid}`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(activeBlocked.status, 409);
+
+  // Stale ANALYZING lock (> 60s old) must allow safe recovery and complete once
+  await Emergency.findByIdAndUpdate(eid, {
+    $set: { status: 'ANALYZING', analyzingStartedAt: new Date(Date.now() - 120_000) }
+  });
+  const recoveredCoord = await request(app)
+    .post(`/api/agents/coordinate/${eid}`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(recoveredCoord.status, 200);
+  assert.equal(recoveredCoord.body.emergency.status, 'ALLOCATED');
+
+  // Startup recovery resets orphaned ANALYZING emergencies without ReliefOrder to FAILED
+  const orphanRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Startup Orphan Lock Test',
+      description: 'Orphaned ANALYZING emergency on server restart.',
+      category: 'Water Shortage',
+      severity: 'MEDIUM',
+      locationName: 'Electronic City',
+      affectedPeople: 8,
+      requiredSupplies: [{ item: 'Drinking Water', quantity: 10, unit: 'liters' }],
+      contactInfo: '+91-98450-77777'
+    });
+  await Emergency.findByIdAndUpdate(orphanRes.body.emergency._id, {
+    $set: { status: 'ANALYZING', analyzingStartedAt: new Date() }
+  });
+  const count = await recoverStaleAnalyzingEmergencies();
+  assert.ok(count >= 1);
+  const repaired = await Emergency.findById(orphanRes.body.emergency._id);
+  assert.equal(repaired.status, 'FAILED');
 });
