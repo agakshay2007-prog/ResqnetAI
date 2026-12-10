@@ -1,0 +1,98 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { MapPin, Users, Bot, FilePlus2 } from 'lucide-react';
+import DashboardLayout from '../../components/DashboardLayout';
+import { PriorityBadge, StatusBadge } from '../../components/StatusBadges';
+import api from '../../api/client';
+
+export default function MyRequestsPage() {
+  const [emergencies, setEmergencies] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api
+      .get('/emergencies')
+      .then((res) => setEmergencies(res.data.emergencies || []))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <DashboardLayout
+      title="My Emergency Requests"
+      subtitle="View all submitted disaster reports and AI triage decisions"
+      actions={
+        <Link
+          to="/citizen/report"
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold"
+        >
+          <FilePlus2 className="w-4 h-4" /> New Emergency
+        </Link>
+      }
+    >
+      {loading ? (
+        <div className="text-sm text-slate-400 py-8">Loading requests...</div>
+      ) : emergencies.length === 0 ? (
+        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-10 text-center space-y-3">
+          <p className="text-slate-300 text-sm">You have not submitted any emergency requests yet.</p>
+          <Link
+            to="/citizen/report"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+          >
+            Report First Emergency
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {emergencies.map((em) => (
+            <div key={em._id} className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold text-white text-base">{em.title}</h3>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 mt-1">
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-cyan-400" /> {em.locationName}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5 text-blue-400" /> {em.affectedPeople} affected
+                    </span>
+                    <span>Category: {em.category}</span>
+                    <span>{new Date(em.createdAt).toLocaleString()}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <PriorityBadge priority={em.priority} />
+                  <StatusBadge status={em.status} />
+                </div>
+              </div>
+
+              <p className="text-sm text-slate-300">{em.description}</p>
+
+              <div className="flex flex-wrap gap-2">
+                {em.requiredSupplies.map((s, i) => (
+                  <span
+                    key={i}
+                    className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200"
+                  >
+                    {s.item}: <b>{s.quantity}</b> {s.unit}
+                  </span>
+                ))}
+              </div>
+
+              {em.aiAnalysis?.recommendedAction && (
+                <div className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 text-xs space-y-1">
+                  <div className="flex items-center gap-1.5 text-cyan-300 font-medium">
+                    <Bot className="w-3.5 h-3.5" /> AI Detection Analysis ({em.aiAnalysis.analysisSource})
+                  </div>
+                  <div className="text-slate-300">{em.aiAnalysis.recommendedAction}</div>
+                  {em.aiAnalysis.failureReason && (
+                    <div className="text-red-400">Allocation Note: {em.aiAnalysis.failureReason}</div>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}

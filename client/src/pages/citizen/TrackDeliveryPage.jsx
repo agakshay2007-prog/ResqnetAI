@@ -1,0 +1,140 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { Truck, Warehouse, Clock, CheckCircle2, Route } from 'lucide-react';
+import DashboardLayout from '../../components/DashboardLayout';
+import BengaluruMap from '../../components/BengaluruMap';
+import { StatusBadge } from '../../components/StatusBadges';
+import api from '../../api/client';
+import { useSocket } from '../../context/SocketContext';
+
+const STEPS = ['PENDING', 'APPROVED', 'ALLOCATED', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED'];
+
+export default function TrackDeliveryPage() {
+  const { socket } = useSocket() || {};
+  const [deliveries, setDeliveries] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadDeliveries = useCallback(() => {
+    api
+      .get('/deliveries')
+      .then((res) => setDeliveries(res.data.deliveries || []))
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadDeliveries();
+  }, [loadDeliveries]);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('delivery:updated', loadDeliveries);
+    socket.on('workflow:completed', loadDeliveries);
+    return () => {
+      socket.off('delivery:updated', loadDeliveries);
+      socket.off('workflow:completed', loadDeliveries);
+    };
+  }, [socket, loadDeliveries]);
+
+  return (
+    <DashboardLayout
+      title="Track Relief Delivery"
+      subtitle="Live simulated progress, assigned warehouse, vehicle & Bengaluru corridor route"
+    >
+      <BengaluruMap
+        deliveries={deliveries}
+        warehouses={deliveries.map((d) => d.warehouse).filter(Boolean)}
+        emergencies={deliveries
+          .map((d) =>
+            d.emergency
+              ? { ...d.emergency, coordinates: d.destinationCoordinates }
+              : null
+          )
+          .filter(Boolean)}
+        heightClass="h-[320px]"
+      />
+
+      {loading ? (
+        <div className="text-sm text-slate-400">Loading deliveries...</div>
+      ) : deliveries.length === 0 ? (
+        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-8 text-center text-sm text-slate-400">
+          No relief deliveries have been allocated to your requests yet.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {deliveries.map((d) => {
+            const currentIdx = STEPS.indexOf(d.status);
+            return (
+              <div key={d._id} className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-sm font-bold text-cyan-300">{d.orderNumber}</span>
+                      <StatusBadge status={d.status} />
+                    </div>
+                    <div className="text-sm font-semibold text-white mt-1">
+                      {d.emergency?.title || d.destinationName}
+                    </div>
+                  </div>
+                  <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-cyan-400" />
+                    Simulated ETA: ~{d.estimatedMinutes} min ({new Date(d.estimatedDeliveryTime).toLocaleTimeString()})
+                  </div>
+                </div>
+
+                {/* Progress stepper */}
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {STEPS.map((st, idx) => {
+                    const reached = idx <= currentIdx;
+                    return (
+                      <div
+                        key={st}
+                        className={`px-2.5 py-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 ${
+                          reached
+                            ? 'bg-blue-600/20 border-blue-500/40 text-blue-200'
+                            : 'bg-slate-900/50 border-slate-800 text-slate-500'
+                        }`}
+                      >
+                        <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${reached ? 'text-cyan-400' : 'text-slate-600'}`} />
+                        <span className="truncate">{st}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-3 text-xs bg-slate-900/60 border border-slate-800 rounded-lg p-3.5">
+                  <div className="space-y-1">
+                    <div className="text-slate-400 flex items-center gap-1">
+                      <Warehouse className="w-3.5 h-3.5 text-blue-400" /> Origin Warehouse
+                    </div>
+                    <div className="font-medium text-white">{d.warehouse?.name}</div>
+                    <div className="text-slate-400">{d.warehouse?.locationName}</div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-slate-400 flex items-center gap-1">
+                      <Truck className="w-3.5 h-3.5 text-emerald-400" /> Assigned Vehicle
+                    </div>
+                    <div className="font-medium text-white">
+                      {d.vehicle?.vehicleId} ({d.vehicle?.type})
+                    </div>
+                    <div className="text-slate-400">
+                      Payload: {d.allocatedSupplies.map((s) => `${s.quantity} ${s.item}`).join(', ')}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-slate-400 flex items-center gap-1">
+                      <Route className="w-3.5 h-3.5 text-cyan-400" /> Selected Route (Simulated)
+                    </div>
+                    <div className="font-medium text-white">{d.routeSummary?.routeName}</div>
+                    <div className="text-slate-400 flex items-center gap-2">
+                      <span>{d.routeSummary?.distanceKm} km</span>
+                      <StatusBadge status={d.routeSummary?.roadCondition} />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}
