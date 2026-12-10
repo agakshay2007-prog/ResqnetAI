@@ -4,6 +4,7 @@ import ReliefOrder from '../models/ReliefOrder.js';
 import AgentExecution from '../models/AgentExecution.js';
 import { ROLES, SUPPLY_UNITS } from '../config/constants.js';
 import { resolveCoordinates } from '../utils/geo.js';
+import { emitToRooms } from '../utils/realtime.js';
 import { runEmergencyDetectionAgent } from '../agents/emergencyDetectionAgent.js';
 
 export async function createEmergency(req, res, next) {
@@ -67,7 +68,12 @@ export async function createEmergency(req, res, next) {
     });
 
     const populated = await Emergency.findById(emergency._id).populate('reportedBy', 'name email phone');
-    req.io?.emit('emergency:created', populated);
+    emitToRooms(
+      req.io,
+      { roles: ['ADMIN', 'WAREHOUSE_MANAGER'], userIds: [req.user._id] },
+      'emergency:created',
+      populated
+    );
 
     res.status(201).json({ emergency: populated });
   } catch (err) {
@@ -81,9 +87,9 @@ export async function getEmergencies(req, res, next) {
     if (req.user.role === ROLES.CITIZEN) {
       filter.reportedBy = req.user._id;
     }
-    if (req.query.status) filter.status = req.query.status;
-    if (req.query.priority) filter.priority = req.query.priority;
-    if (req.query.category) filter.category = req.query.category;
+    if (typeof req.query.status === 'string' && req.query.status) filter.status = req.query.status;
+    if (typeof req.query.priority === 'string' && req.query.priority) filter.priority = req.query.priority;
+    if (typeof req.query.category === 'string' && req.query.category) filter.category = req.query.category;
 
     const emergencies = await Emergency.find(filter)
       .populate('reportedBy', 'name email phone location')
@@ -146,7 +152,12 @@ export async function updateEmergencyStatus(req, res, next) {
       type: status === 'REJECTED' ? 'WARNING' : 'INFO'
     });
 
-    req.io?.emit('emergency:updated', emergency);
+    emitToRooms(
+      req.io,
+      { roles: ['ADMIN'], userIds: [emergency.reportedBy] },
+      'emergency:updated',
+      emergency
+    );
     res.json({ emergency });
   } catch (err) {
     next(err);

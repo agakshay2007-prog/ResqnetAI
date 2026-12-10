@@ -1,5 +1,6 @@
 import Vehicle from '../models/Vehicle.js';
 import { resolveCoordinates } from '../utils/geo.js';
+import { emitToRooms } from '../utils/realtime.js';
 
 export async function createVehicle(req, res, next) {
   try {
@@ -33,7 +34,7 @@ export async function createVehicle(req, res, next) {
       'homeWarehouse',
       'name code locationName'
     );
-    req.io?.emit('vehicle:updated', populated);
+    emitToRooms(req.io, { roles: ['ADMIN', 'WAREHOUSE_MANAGER'] }, 'vehicle:updated', populated);
     res.status(201).json({ vehicle: populated });
   } catch (err) {
     next(err);
@@ -95,7 +96,7 @@ export async function updateVehicle(req, res, next) {
       return res.status(404).json({ message: 'Vehicle not found.' });
     }
 
-    req.io?.emit('vehicle:updated', vehicle);
+    emitToRooms(req.io, { roles: ['ADMIN', 'WAREHOUSE_MANAGER'] }, 'vehicle:updated', vehicle);
     res.json({ vehicle });
   } catch (err) {
     next(err);

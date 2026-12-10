@@ -5,39 +5,38 @@
 
 ---
 
-## Project Overview
+## Project Introduction
 
-RESQNET AI is a full-stack MERN disaster response and relief supply chain coordination platform powered by **five collaborating specialised software agents**. It connects **Citizens**, **Emergency Command Administrators**, and **Warehouse Managers** inside a real-time dark-ops command interface built for urban disaster scenarios such as flash flooding in Bengaluru.
+RESQNET AI is a full-stack MERN disaster response and emergency relief logistics coordination platform powered by **five collaborating deterministic software agents**. It connects **Citizens**, **Emergency Command Administrators**, and **Warehouse Managers** inside a real-time dark-ops command interface built for urban disaster scenarios such as flash flooding in Bengaluru.
 
-> **Simulation Notice:** This hackathon MVP uses simulated Bengaluru disaster scenarios, simulated GPS coordinates, simulated road conditions (`CLEAR`, `MODERATE`, `BLOCKED`), and simulated vehicle telemetry. It does not claim live government feeds or live traffic safety guarantees.
+> **Simulation Notice:** This hackathon MVP uses simulated Bengaluru disaster scenarios, simulated GPS coordinates, simulated road conditions (`CLEAR`, `MODERATE`, `BLOCKED`), and simulated vehicle telemetry. It does not represent live government feeds, real autonomous LLM agents, or live traffic safety guarantees.
 
 ---
 
 ## Problem Statement
 
-During urban emergencies such as flash floods, relief coordination often breaks down across disconnected channels:
-- Citizens submit unstructured distress requests without standardized supply quantities or triage priority.
-- Command teams lack real-time visibility into which nearby warehouses actually hold required supplies.
-- Dispatchers risk double-booking vehicles or sending oversized payloads onto congested or flooded corridors.
+During urban emergencies such as floods, fires, road accidents, medical emergencies, or infrastructure failures, relief coordination frequently breaks down across disconnected channels:
+- Citizens submit unstructured distress reports without standardized supply quantities or triage priority.
+- Command teams lack real-time visibility into which nearby warehouses hold required supplies.
+- Dispatchers risk double-booking vehicles or routing supplies through flooded/blocked corridors.
 - Warehouse managers and citizens lack synchronized status updates from allocation through final delivery.
 
 ---
 
 ## Proposed Solution
 
-RESQNET AI replaces manual coordination bottlenecks with a deterministic, explainable **five-agent logistics swarm** backed by MongoDB persistence, strict role-based access control (RBAC), and Socket.IO live streaming:
-1. Citizens submit structured emergency requests with affected population and required supplies.
-2. Admins trigger **`INITIATE AI RESPONSE`**, executing five sequential agents that triage severity, reserve stock without over-allocation, score simulated Bengaluru corridors, atomically claim an available vehicle, and emit live updates.
-3. Warehouse Managers verify stock readiness and advance dispatch status (`DISPATCHED -> IN_TRANSIT -> DELIVERED`), automatically releasing vehicles upon completion.
+RESQNET AI replaces manual coordination bottlenecks with a deterministic, explainable **five-agent logistics swarm** backed by MongoDB/Mongoose persistence, JWT + role-based access control (RBAC), inventory transaction auditing, and JWT-authenticated room-scoped Socket.IO real-time updates:
+
+**Detect emergencies → Analyse severity → Identify resources → Calculate routes → Dispatch assistance → Track delivery → Coordinate response.**
 
 ---
 
-## System Architecture
+## Project Architecture
 
 ```text
-+-------------------+       HTTPS / JWT + Socket.IO       +-------------------------------+
++-------------------+      HTTPS / JWT + Auth Socket.IO   +-------------------------------+
 |  React + Vite UI  | <---------------------------------> |  Express.js + Socket.IO API   |
-|  (Vercel Hosting) |                                     |  (Render Web Service)         |
+|  (SPA Client)     |                                     |  (Node.js Backend)            |
 +-------------------+                                     +---------------+---------------+
                                                                           |
                                                           Mongoose ODM    |
@@ -54,7 +53,7 @@ RESQNET AI replaces manual coordination bottlenecks with a deterministic, explai
 EMERGENCY RECEIVED
        |
        v
-[1] Emergency Detection Agent  --> Severity & Priority (CRITICAL/HIGH/MEDIUM/LOW)
+[1] Emergency Detection Agent  --> Severity, Priority, & Completeness Check
        |
        v
 [2] Supply Management Agent    --> Nearest Stocked Hub & Reservation Check (No negative stock)
@@ -66,41 +65,73 @@ EMERGENCY RECEIVED
 [4] Dispatch Agent             --> Capacity Match & Atomic Vehicle Claim (No double-booking)
        |
        v
-[5] Coordination Agent         --> Inventory Deduction, ReliefOrder, Audit Logs, Socket.IO
+[5] Coordination Agent         --> Inventory Deduction, InventoryTransaction, ReliefOrder, Logs
        |
        v
-DELIVERY TRACKING --> RELIEF COMPLETED
+DELIVERY TRACKING --> DELIVERED (Vehicle Released) or FAILED (Vehicle Released / Retry Ready)
 ```
 
 ---
 
-## Five-Agent Explanation
+## Five-Agent Architecture
 
 1. **Emergency Detection Agent** (`server/agents/emergencyDetectionAgent.js`)
-   - Analyses title, description, category, risk keywords (`trapped`, `submerged`, `critical`, etc.), and affected headcount.
-   - Assigns deterministic severity & priority (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), handling incomplete payloads safely.
-   - Optionally enhances analysis with `GEMINI_API_KEY` while preserving a deterministic safety floor so it never depends on external APIs.
+   - Analyses title, description, category (`Flood`, `Fire`, `Road Accident`, `Medical Emergency`, `Food Shortage`, `Water Shortage`, `Infrastructure Emergency`, `Other Disaster`), risk keywords, and affected headcount.
+   - Assigns deterministic severity & priority (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), flags incomplete reports (`completenessWarnings`), and generates explainable rationale.
+   - Optionally integrates `GEMINI_API_KEY` while preserving a deterministic safety floor so it never depends on external APIs.
 2. **Supply Management Agent** (`server/agents/supplyManagementAgent.js`)
-   - Reads operational `Warehouse` and `Inventory` records.
+   - Queries operational `Warehouse` and `Inventory` collections.
    - Scores candidate hubs by stock completeness, Haversine distance, and safety buffer above `minThreshold`.
    - Fails transparently with exact item shortfalls if stock is insufficient; never deducts negative inventory.
 3. **Route Intelligence Agent** (`server/agents/routeIntelligenceAgent.js`)
    - Evaluates candidate Bengaluru corridors under simulated `CLEAR`, `MODERATE`, and `BLOCKED` road states.
-   - Disqualifies `BLOCKED` routes, calculates distance and ETA, and attaches an explicit simulated-data safety disclaimer.
+   - Disqualifies `BLOCKED` routes, calculates distance and simulated ETA, and attaches an explicit simulated-data safety disclaimer.
 4. **Dispatch Agent** (`server/agents/dispatchAgent.js`)
    - Matches total payload units against `Mini Truck`, `Delivery Van`, and `Emergency Vehicle` capacities.
    - Claims vehicles atomically via `Vehicle.findOneAndUpdate({ _id, isAvailable: true, assignmentStatus: 'AVAILABLE' }, ...)` to prevent duplicate assignments.
 5. **Coordination Agent** (`server/agents/coordinationAgent.js`)
-   - Acquires an atomic `ANALYZING` lock on the `Emergency` record to prevent concurrent double-coordination.
-   - Executes Agents 1–4, deducts inventory atomically (`quantity: { $gte: required }`), creates `ReliefOrder`, logs all 5 `AgentExecution` records, creates role notifications, emits Socket.IO updates, and rolls back mutations if any step fails.
+   - Acquires an atomic `ANALYZING` lock with stale-lock expiry (`ANALYSIS_LOCK_TIMEOUT_MS`, default `60000 ms`) and startup orphaned-lock recovery (`recoverStaleAnalyzingEmergencies`) plus crash-idempotency `ReliefOrder` checks.
+   - Executes Agents 1–4, deducts inventory atomically (`quantity: { $gte: required }`), records `InventoryTransaction` entries, creates `ReliefOrder`, logs all 5 `AgentExecution` records, emits room-scoped Socket.IO events, and performs compensating rollbacks (`$inc` + vehicle release) if any step fails.
 
 ---
 
 ## Technology Stack
 
-- **Frontend (Vercel):** React 18, Vite, Tailwind CSS, React Router, Lucide React, Recharts, Leaflet (OpenStreetMap/CARTO), Socket.IO Client, Axios
-- **Backend (Render):** Node.js, Express.js, Mongoose, Socket.IO, JWT (`jsonwebtoken`), `bcryptjs`, `express-validator`, Helmet, Morgan
-- **Database (Azure / Local):** Azure Cosmos DB for MongoDB API (RU or vCore) with `mongodb-memory-server` fallback for local development & testing
+- **Frontend:** React 18, Vite, Tailwind CSS, React Router, Lucide React, Recharts, Leaflet (OpenStreetMap/CARTO), Socket.IO Client, Axios
+- **Backend:** Node.js, Express.js, Mongoose, Socket.IO, JWT (`jsonwebtoken`), `bcryptjs`, `express-validator`, Helmet, Morgan, zero-dependency rate limiting & NoSQL operator sanitization
+- **Database:** Azure Cosmos DB for MongoDB API (target cloud DB) with `mongodb-memory-server` fallback for local development & testing
+
+---
+
+## Features & User Roles
+
+### 1. Citizen (`CITIZEN`)
+- Registration, JWT login, and profile/password management (`/profile`).
+- Emergency reporting with category selection, simulated Bengaluru coordinates, affected count, and supply quantities.
+- Searchable & filterable emergency request history, AI triage visibility, live delivery map/progress tracking, and notifications.
+
+### 2. Administrator (`ADMIN`)
+- Command Centre (`/admin`) with live DB KPIs (Total, Active, Critical, Resolved, Warehouses, Active Dispatches, Vehicles Ready, Available Supplies), interactive Leaflet map with layer toggles (`Emergencies`, `Warehouses`, `Vehicles`, `Routes`), priority emergency queue, 5-agent status monitor, low-stock warnings, and recent activity.
+- One-click **`INITIATE AI RESPONSE`**, Emergency Management, Warehouse Management, Cross-Warehouse Inventory Management (with safe item removal & transaction audit trail), Vehicle Management, AI Agent Swarm & Simulated Road Condition toggles, Delivery Management (including Failed Delivery handling), Recharts Analytics, and User/Role Management (`/admin/users`).
+
+### 3. Warehouse Manager (`WAREHOUSE_MANAGER`)
+- Scoped Warehouse Dashboard (`/warehouse`) showing assigned hub stock, low-stock alerts, pending dispatches, and incoming/outgoing stock activity.
+- Inventory Updates (`/warehouse/inventory`) with add/set/quick-adjust (`-10`/`+50`)/safe delete restricted strictly to their assigned warehouse.
+- Supply Requests (`/warehouse/requests`) to confirm stock readiness and advance dispatch status (`ALLOCATED -> DISPATCHED -> IN_TRANSIT -> DELIVERED`).
+
+---
+
+## Database Design (9 Mongoose Collections)
+
+1. `User` — account credentials (`bcryptjs` hashed), role, locality, optional `assignedWarehouse`, `active` flag, indexed `email`, `role`, `createdAt`.
+2. `Warehouse` — Bengaluru relief hubs, coordinates, status (`OPERATIONAL`, `LIMITED`, `CLOSED`), `manager` ref.
+3. `Inventory` — warehouse stock per `SUPPLY_ITEMS`, unique `{ warehouse, itemName }`, indexed `itemName`, `minThreshold`, `min: 0`.
+4. `InventoryTransaction` — audit trail (`RESTOCK`, `ADJUSTMENT`, `ALLOCATION`, `ROLLBACK`, `REMOVAL`), indexed `createdAt` & `{ warehouse, createdAt }`.
+5. `Vehicle` — fleet unit ID, type, `capacityUnits`, location, `isAvailable`, `assignmentStatus`, `assignedEmergency` ref.
+6. `Emergency` — citizen report, coordinates, supplies, `status`, `analyzingStartedAt` lock timestamp, `aiAnalysis`, indexed `createdAt`.
+7. `ReliefOrder` — allocated warehouse, vehicle, route summary, supplies, ETA, status timeline, indexed `createdAt`.
+8. `AgentExecution` — structured 5-agent execution logs (`workflowRunId`, `stepOrder`, `executionTimeMs`, `inputSummary`, `decision`, `status`), indexed `{ createdAt: -1, stepOrder: 1 }`.
+9. `Notification` — role/recipient-targeted alerts with `readBy` tracking, indexed `createdAt`.
 
 ---
 
@@ -112,10 +143,10 @@ cd server
 npm install
 cp .env.example .env
 ```
-- For zero-config local simulation, keep `USE_IN_MEMORY_DB=true` (`NODE_ENV=development`). On startup against an empty database, `seedDatabaseIfEmpty()` populates the Bengaluru dataset once without duplicating records on restart.
-- For remote Azure Cosmos DB, set `USE_IN_MEMORY_DB=false` and set `MONGODB_URI` in `server/.env`.
+- For local development without an external database, keep `USE_IN_MEMORY_DB=true` (`NODE_ENV=development`). On startup against an empty database, `seedDatabaseIfEmpty()` populates the Bengaluru dataset once.
+- For Azure Cosmos DB for MongoDB API, set `USE_IN_MEMORY_DB=false` and set `MONGODB_URI` in `server/.env`.
 
-Run manual database seed (optional when using an empty DB):
+Optional manual seed reset:
 ```bash
 npm run seed
 ```
@@ -132,58 +163,42 @@ npm install
 cp .env.example .env
 npm run dev
 ```
-Open `http://localhost:5173`. Vite proxies `/api` and `/socket.io` to `http://localhost:5000` in development.
+Open `http://localhost:5173`. Vite proxies `/api` and `/socket.io` to `http://localhost:5000` during development.
 
 ---
 
-## Environment Configuration
+## Environment Variable Examples
 
-### Backend (`server/` — Render)
-| Variable | Required | Description |
-| :--- | :--- | :--- |
-| `NODE_ENV` | Yes (prod) | `production` |
-| `MONGODB_URI` | Yes (prod) | Azure Cosmos DB for MongoDB API connection string |
-| `JWT_SECRET` | Yes (prod) | Strong random secret (`>= 16` chars, `32+` recommended) |
-| `CLIENT_URL` | Yes (prod) | Comma-separated allowed frontend origin(s), e.g. `https://resqnet-ai.vercel.app` |
-| `PORT` | Auto on Render | Server port (binds `0.0.0.0`, defaults to `5000`) |
-| `ALLOW_VERCEL_PREVIEWS` | Optional | `true` to allow `https://*.vercel.app` preview URLs |
-| `GEMINI_API_KEY` | Optional | Optional Gemini API key for text enrichment |
-| `USE_IN_MEMORY_DB` | Local only | `true` for local in-memory fallback (blocked when `NODE_ENV=production`) |
+### `server/.env.example`
+```env
+PORT=5000
+NODE_ENV=development
+MONGODB_URI=
+JWT_SECRET=replace_with_a_strong_random_secret_at_least_32_chars
+JWT_EXPIRES_IN=7d
+CLIENT_URL=http://localhost:5173
+ALLOW_VERCEL_PREVIEWS=false
+GEMINI_API_KEY=
+USE_IN_MEMORY_DB=true
+```
 
-### Frontend (`client/` — Vercel)
-| Variable | Required | Description |
-| :--- | :--- | :--- |
-| `VITE_API_URL` | Yes (prod) | Deployed Render API URL ending with `/api` |
-| `VITE_SOCKET_URL` | Optional | Deployed Render base URL (automatically derived from `VITE_API_URL` if omitted) |
-
----
-
-## Azure Cosmos DB Compatibility & Verification Plan
-
-### Compatibility Measures Implemented
-- **RU `retryWrites=false`:** `server/config/db.js` forces `retryWrites: false` unless `MONGODB_RETRY_WRITES=true`.
-- **Indexed `.sort()` Paths:** Explicit schema indexes exist for every sorted query (`User.createdAt`, `Inventory.itemName`, `AgentExecution.{createdAt, stepOrder}`, `Emergency.createdAt`, `ReliefOrder.createdAt`, `Notification.createdAt`, `Warehouse.name`, `Vehicle.vehicleId`).
-- **Simple Aggregations:** Avoided field-to-field `$cond` expressions in `warehouseController.js` and `analyticsController.js` for Cosmos DB RU compatibility.
-- **No Multi-Document Transactions:** Uses single-document atomic `findOneAndUpdate` preconditions (`$gte`, `$in`) plus compensating rollbacks instead of multi-document ACID transactions.
-
-### Live Azure Cosmos DB Test Checklist (Run Once Provisioned)
-1. Set `MONGODB_URI` to the Azure Cosmos DB connection string and verify `GET /api/health` returns `200` with `"database": "connected"` and `"dbMode": "azure-cosmos-mongodb"`.
-2. Run `npm run seed` once and verify all 8 collections and indexes build cleanly without RU index-path errors.
-3. Verify `GET /api/agents/logs` (tests compound sort `{ createdAt: -1, stepOrder: 1 }`) and `GET /api/analytics/dashboard` (tests `$group` pipelines).
-4. Verify `POST /api/agents/coordinate/:emergencyId` atomically claims a vehicle, deducts inventory via `findOneAndUpdate`, and blocks duplicate clicks (`409`).
-5. *Note on Sharded Collections:* Keep collections unsharded (default up to 20 GB in Cosmos DB RU). If sharding is enabled later, shard keys would need to be added to all `findOneAndUpdate` filters.
+### `client/.env.example`
+```env
+VITE_API_URL=http://localhost:5000/api
+VITE_SOCKET_URL=http://localhost:5000
+```
 
 ---
 
 ## API Documentation
 
 - **Health:** `GET /api/health`
-- **Authentication:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/users` (Admin), `PATCH /api/auth/users/:id` (Admin)
+- **Auth & Profile:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/auth/me`, `GET /api/auth/users` (Admin), `PATCH /api/auth/users/:id` (Admin)
 - **Emergencies:** `POST /api/emergencies`, `GET /api/emergencies`, `GET /api/emergencies/:id`, `PATCH /api/emergencies/:id/status` (Admin)
 - **Warehouses:** `POST /api/warehouses` (Admin), `GET /api/warehouses`, `PATCH /api/warehouses/:id` (Admin)
-- **Inventory:** `GET /api/inventory`, `POST /api/inventory` (Admin/Warehouse Mgr), `PATCH /api/inventory/:id` (Admin/Warehouse Mgr)
+- **Inventory & Transactions:** `GET /api/inventory`, `GET /api/inventory/transactions` (Admin/Warehouse Mgr), `POST /api/inventory` (Admin/Warehouse Mgr), `PATCH /api/inventory/:id` (Admin/Warehouse Mgr), `DELETE /api/inventory/:id` (Admin/Warehouse Mgr)
 - **Vehicles:** `POST /api/vehicles` (Admin), `GET /api/vehicles`, `PATCH /api/vehicles/:id` (Admin)
-- **AI Agents:** `POST /api/agents/coordinate/:emergencyId` (Admin), `GET /api/agents/logs`, `GET /api/agents/status` (Admin), `GET /api/agents/road-conditions`, `PATCH /api/agents/road-conditions` (Admin)
+- **AI Agents:** `POST /api/agents/coordinate/:emergencyId` (Admin), `GET /api/agents/logs` (Admin/Warehouse Mgr), `GET /api/agents/status` (Admin), `GET /api/agents/road-conditions`, `PATCH /api/agents/road-conditions` (Admin)
 - **Deliveries:** `GET /api/deliveries`, `GET /api/deliveries/:id`, `PATCH /api/deliveries/:id/status` (Admin/Warehouse Mgr)
 - **Analytics & Notifications:** `GET /api/analytics/dashboard` (Admin), `GET /api/notifications`, `PATCH /api/notifications/:id/read`
 
@@ -191,13 +206,13 @@ Open `http://localhost:5173`. Vite proxies `/api` and `/socket.io` to `http://lo
 
 ## Testing Instructions
 
-Run the backend integration, concurrency, Socket.IO, and production-guard suite:
+Run the complete backend integration, concurrency, security, and Socket.IO test suite:
 ```bash
 cd server
 npm test
 ```
 
-Build the production frontend bundle:
+Build the frontend production bundle:
 ```bash
 cd client
 npm run build
@@ -205,17 +220,9 @@ npm run build
 
 ---
 
-## Deployment Architecture
+## Demo Workflow
 
-1. **Database (Azure Cosmos DB for MongoDB):** Create RU (4.2+/5.0+/6.0) or vCore resource, enable firewall access for Render, copy `MONGODB_URI` with `/resqnet_ai` and `retrywrites=false`.
-2. **Backend (Render):** Connect repo via `render.yaml` (`rootDir: server`, `buildCommand: npm install --omit=dev`, `startCommand: npm start`, `healthCheckPath: /api/health`). Configure `NODE_ENV`, `MONGODB_URI`, `JWT_SECRET`, and `CLIENT_URL`.
-3. **Frontend (Vercel):** Import repo (`rootDir: client`, Vite preset, `client/vercel.json` SPA rewrites). Set `VITE_API_URL` (and optionally `VITE_SOCKET_URL`).
-
----
-
-## Hackathon Demonstration Steps
-
-### Demo Credentials (Seeded for Public Hackathon Evaluation)
+### Demo Accounts (Seeded by `server/scripts/seed.js`)
 | Role | Email | Password |
 | :--- | :--- | :--- |
 | **Admin (Command Centre)** | `admin@resqnet.ai` | `Admin@123` |
@@ -223,17 +230,22 @@ npm run build
 | **Warehouse Manager (Electronic City)** | `warehouse@resqnet.ai` | `Warehouse@123` |
 | **Warehouse Manager (Whitefield)** | `whitefield.mgr@resqnet.ai` | `Warehouse@123` |
 
-### Live Judge Walkthrough
-1. **Landing & Citizen Report:** Open `/` -> sign in as **Citizen** (`citizen@resqnet.ai`) -> open **Report Emergency** -> click **`Fill Electronic City Flood Demo`** and submit (or use the pre-seeded `Electronic City Phase 1 Flash Flood` request).
-2. **Command Centre & 5-Agent Swarm:** Sign in as **Admin** (`admin@resqnet.ai`) -> inspect the Bengaluru Map, 6 KPIs, and 5-Agent status panel -> click **`INITIATE AI RESPONSE`** on the Electronic City Flood request -> show the 5-agent Execution Trace modal (Detection -> Supply -> Route -> Dispatch -> Coordination).
-3. **Warehouse Dispatch & Delivery Lifecycle:** Sign in as **Warehouse Manager** (`warehouse@resqnet.ai`) -> open **Supply Requests** -> click **`Confirm Stock & Dispatch`** -> advance to **`Mark In Transit`** -> **`Confirm Delivered`** (vehicle automatically returns to `AVAILABLE`).
-4. **Failure & Safety Handling:** As **Citizen**, click **`Simulate Stock Shortfall`** (5,000 Medical Kits) and submit -> as **Admin**, click **`INITIATE AI RESPONSE`** to show the Supply Management Agent halting safely (`FAILED`) without deducting inventory; or toggle a corridor to `BLOCKED` under **AI Agent Swarm** to demonstrate Route Intelligence adaptation.
+### Demonstration Steps
+1. **Citizen Submission:** Sign in as `citizen@resqnet.ai` → open **Report Emergency** → click **`Fill Electronic City Flood Demo`** and submit (or use the seeded `Electronic City Phase 1 Flash Flood` report).
+2. **AI Swarm Coordination:** Sign in as `admin@resqnet.ai` → **Emergency Command Centre** → click **`INITIATE AI RESPONSE`** → review all 5 agent execution logs (Detection → Supply → Route → Dispatch → Coordination).
+3. **Warehouse Fulfillment & Tracking:** Sign in as `warehouse@resqnet.ai` → **Supply Requests** → click **`Confirm Stock & Dispatch`** → advance through **`Mark In Transit`** → **`Confirm Delivered`** (vehicle automatically returns to `AVAILABLE`). Track progress as Citizen under **Track Delivery**.
+4. **Insufficient Inventory Failure Demo:** As Citizen, click **`Simulate Stock Shortfall`** (5,000 Medical Kits) and submit → as Admin, click **`INITIATE AI RESPONSE`** to demonstrate Supply Management Agent failing safely (`FAILED`) with zero negative inventory or vehicle leakage.
 
 ---
 
-## Known Limitations
+## Limitations & Future Improvements
 
-- **Simulated Telemetry:** All disaster alerts, Bengaluru coordinates, road states, and vehicle GPS positions are simulated.
-- **Process-Local Road State:** Simulated corridor overrides (`PATCH /api/agents/road-conditions`) are stored in backend memory and reset on server restart.
-- **Render Cold Starts:** Free-tier Render instances sleep after inactivity (~30–50s initial wake latency).
-- **Live Cosmos DB Verification:** Audited and refactored for Azure Cosmos DB MongoDB API compatibility, tested locally on MongoDB Memory Server; live Cosmos DB execution awaits provisioned connection credentials.
+### Known Limitations
+- **Simulated Operational Data:** Emergency coordinates, Bengaluru road conditions, and vehicle positions are simulated for hackathon demonstration.
+- **Process-Local Road State:** Simulated corridor toggles (`PATCH /api/agents/road-conditions`) live in backend process memory and reset on server restart.
+- **Unverified Live Azure Cosmos DB Execution:** Code, indexes, `retryWrites: false`, and query patterns are prepared for Azure Cosmos DB for MongoDB API, but live Azure connectivity has not yet been tested without provisioned credentials.
+
+### Future Improvements
+- Persist simulated/external road corridor conditions in MongoDB/Redis and integrate authorized civic weather/traffic webhooks.
+- Add multi-warehouse split-shipment fulfillment when no single warehouse holds 100% of a large relief request.
+- Add automated end-to-end Playwright browser tests alongside backend integration tests.

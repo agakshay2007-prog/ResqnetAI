@@ -17,7 +17,9 @@ import {
   Menu,
   X,
   Wifi,
-  WifiOff
+  WifiOff,
+  Users,
+  UserCog
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
@@ -32,7 +34,8 @@ const NAV_BY_ROLE = {
     { to: '/admin/vehicles', label: 'Vehicles', icon: Truck },
     { to: '/admin/agents', label: 'AI Agent Swarm', icon: Bot },
     { to: '/admin/deliveries', label: 'Deliveries', icon: Route },
-    { to: '/admin/analytics', label: 'Analytics', icon: BarChart3 }
+    { to: '/admin/analytics', label: 'Analytics', icon: BarChart3 },
+    { to: '/admin/users', label: 'Users & Roles', icon: Users }
   ],
   CITIZEN: [
     { to: '/citizen', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -121,16 +124,29 @@ export default function DashboardLayout({ title, subtitle, actions, children }) 
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800 space-y-3">
-          <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
-            <div className="text-xs font-semibold text-white truncate">{user?.name}</div>
+        <div className="p-4 border-t border-slate-800 space-y-2.5">
+          <NavLink
+            to="/profile"
+            onClick={() => setSidebarOpen(false)}
+            className={({ isActive }) =>
+              `block rounded-lg p-3 border transition-colors ${
+                isActive
+                  ? 'bg-blue-600/20 border-blue-500/40'
+                  : 'bg-slate-900/90 border-slate-800 hover:border-slate-700'
+              }`
+            }
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-white truncate">{user?.name}</div>
+              <UserCog className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            </div>
             <div className="text-[11px] text-slate-400 truncate">{user?.email}</div>
             {user?.assignedWarehouse && (
               <div className="mt-1.5 text-[11px] text-cyan-300 truncate">
                 Hub: {user.assignedWarehouse.name}
               </div>
             )}
-          </div>
+          </NavLink>
           <button
             onClick={handleLogout}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-800 border border-slate-700/70 transition-colors"

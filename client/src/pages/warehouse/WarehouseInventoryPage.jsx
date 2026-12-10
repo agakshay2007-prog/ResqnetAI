@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Package, Save, PlusCircle } from 'lucide-react';
+import { Package, Save, PlusCircle, Trash2 } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
@@ -52,7 +52,17 @@ export default function WarehouseInventoryPage() {
   const quickAdd = async (id, delta) => {
     try {
       await api.patch(`/inventory/${id}`, { delta });
-      addToast(`Adjusted stock by +${delta}`, 'success');
+      addToast(`Adjusted stock by ${delta >= 0 ? `+${delta}` : delta}`, 'success');
+      load();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const removeRow = async (item) => {
+    try {
+      await api.delete(`/inventory/${item._id}`);
+      addToast(`${item.itemName} removed from hub inventory`, 'info');
       load();
     } catch (err) {
       addToast(err.message, 'error');
@@ -149,6 +159,12 @@ export default function WarehouseInventoryPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               <button
+                onClick={() => quickAdd(item._id, -10)}
+                className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs text-orange-300"
+              >
+                -10
+              </button>
+              <button
                 onClick={() => quickAdd(item._id, 50)}
                 className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300"
               >
@@ -167,6 +183,13 @@ export default function WarehouseInventoryPage() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
               >
                 <Save className="w-3.5 h-3.5" /> Save
+              </button>
+              <button
+                onClick={() => removeRow(item)}
+                title="Remove item safely"
+                className="p-1.5 rounded-lg bg-red-950/60 hover:bg-red-900/70 border border-red-500/30 text-red-300"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>

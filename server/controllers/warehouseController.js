@@ -1,6 +1,7 @@
 import Warehouse from '../models/Warehouse.js';
 import Inventory from '../models/Inventory.js';
 import { resolveCoordinates } from '../utils/geo.js';
+import { emitToRooms } from '../utils/realtime.js';
 
 export async function createWarehouse(req, res, next) {
   try {
@@ -20,7 +21,7 @@ export async function createWarehouse(req, res, next) {
     });
 
     const populated = await Warehouse.findById(warehouse._id).populate('manager', 'name email');
-    req.io?.emit('warehouse:updated', populated);
+    emitToRooms(req.io, { roles: ['ADMIN', 'WAREHOUSE_MANAGER'] }, 'warehouse:updated', populated);
     res.status(201).json({ warehouse: populated });
   } catch (err) {
     next(err);
@@ -77,7 +78,12 @@ export async function updateWarehouse(req, res, next) {
     if (!warehouse) {
       return res.status(404).json({ message: 'Warehouse not found.' });
     }
-    req.io?.emit('warehouse:updated', warehouse);
+    emitToRooms(
+      req.io,
+      { roles: ['ADMIN'], warehouseIds: [warehouse._id] },
+      'warehouse:updated',
+      warehouse
+    );
     res.json({ warehouse });
   } catch (err) {
     next(err);

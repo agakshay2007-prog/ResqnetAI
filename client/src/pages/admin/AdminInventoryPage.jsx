@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Package, Plus, Save } from 'lucide-react';
+import { Package, Plus, Save, Trash2, History } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { LoadingBlock, ErrorBanner } from '../../components/StateFeedback';
 import api from '../../api/client';
@@ -11,6 +11,7 @@ export default function AdminInventoryPage() {
   const { addToast } = useToast();
   const [inventory, setInventory] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [transactions, setTransactions] = useState([]);
   const [editValues, setEditValues] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -24,10 +25,15 @@ export default function AdminInventoryPage() {
   const load = useCallback(async () => {
     setError('');
     try {
-      const [invRes, whRes] = await Promise.all([api.get('/inventory'), api.get('/warehouses')]);
+      const [invRes, whRes, txRes] = await Promise.all([
+        api.get('/inventory'),
+        api.get('/warehouses'),
+        api.get('/inventory/transactions')
+      ]);
       const list = invRes.data.inventory || [];
       setInventory(list);
       setWarehouses(whRes.data.warehouses || []);
+      setTransactions(txRes.data.transactions || []);
       setNewStock((s) =>
         !s.warehouse && whRes.data.warehouses?.length ? { ...s, warehouse: whRes.data.warehouses[0]._id } : s
       );
@@ -51,6 +57,16 @@ export default function AdminInventoryPage() {
     try {
       await api.patch(`/inventory/${id}`, { quantity: Number(editValues[id]) });
       addToast('Inventory quantity updated', 'success');
+      load();
+    } catch (err) {
+      addToast(err.message, 'error');
+    }
+  };
+
+  const handleDeleteRow = async (row) => {
+    try {
+      await api.delete(`/inventory/${row._id}`);
+      addToast(`${row.itemName} removed from ${row.warehouse?.name}`, 'info');
       load();
     } catch (err) {
       addToast(err.message, 'error');
@@ -183,12 +199,19 @@ export default function AdminInventoryPage() {
                         <span className="text-slate-400">{row.unit}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                       <button
                         onClick={() => handleSaveRow(row._id)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-blue-600 text-slate-200 hover:text-white transition-colors"
                       >
                         <Save className="w-3.5 h-3.5" /> Save
+                      </button>
+                      <button
+                        onClick={() => handleDeleteRow(row)}
+                        title="Remove item safely"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-950/60 hover:bg-red-900/70 border border-red-500/30 text-red-300 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </td>
                   </tr>
@@ -197,6 +220,41 @@ export default function AdminInventoryPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Inventory Transaction Audit Trail */}
+      <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
+        <h2 className="font-semibold text-sm text-white flex items-center gap-2">
+          <History className="w-4 h-4 text-cyan-400" />
+          Inventory Activity &amp; Allocation History
+        </h2>
+        {transactions.length === 0 ? (
+          <div className="text-xs text-slate-400 py-4">No stock transactions recorded yet in this session.</div>
+        ) : (
+          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+            {transactions.map((tx) => (
+              <div
+                key={tx._id}
+                className="px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span className="font-mono text-[11px] text-cyan-300 mr-2">{tx.type}</span>
+                  <span className="font-medium text-white">{tx.itemName}</span>
+                  <span className="text-slate-400"> · {tx.warehouse?.name}</span>
+                  {tx.note && <div className="text-[11px] text-slate-400 mt-0.5">{tx.note}</div>}
+                </div>
+                <div className="text-right font-mono">
+                  <span className={tx.delta >= 0 ? 'text-emerald-300' : 'text-orange-300'}>
+                    {tx.delta >= 0 ? `+${tx.delta}` : tx.delta} {tx.unit}
+                  </span>
+                  <div className="text-[10px] text-slate-500">
+                    {tx.quantityBefore} → {tx.quantityAfter} · {new Date(tx.createdAt).toLocaleTimeString()}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
         </>
       )}

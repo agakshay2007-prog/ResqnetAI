@@ -96,10 +96,17 @@ export async function runEmergencyDetectionAgent(emergency) {
   const matchedHigh = HIGH_RISK_KEYWORDS.filter((kw) => text.includes(kw));
   const matchedElevated = ELEVATED_RISK_KEYWORDS.filter((kw) => text.includes(kw));
 
-  if (category === 'Medical Emergency' || category === 'Fire') {
+  if (
+    category === 'Medical Emergency' ||
+    category === 'Fire' ||
+    category === 'Road Accident'
+  ) {
     score = Math.max(score, 3);
   }
-  if (category === 'Flood' && affectedPeople >= 15) {
+  if (
+    (category === 'Flood' || category === 'Infrastructure Emergency') &&
+    affectedPeople >= 15
+  ) {
     score = Math.max(score, 3);
   }
   if (affectedPeople >= 50 || matchedHigh.length >= 2) {
@@ -120,11 +127,19 @@ export async function runEmergencyDetectionAgent(emergency) {
       ? 'Initiate rapid relief allocation and assign nearest available dispatch vehicle.'
       : 'Queue standard supply allocation and monitor zone updates.';
 
+  const completenessWarnings = [];
+  if (title.length < 5) completenessWarnings.push('short/missing title');
+  if (description.length < 15) completenessWarnings.push('brief description');
+  if (!requiredSupplies.length) completenessWarnings.push('no supply items specified');
+
   const factors = [];
   factors.push(`Category "${category}"`);
   factors.push(`${affectedPeople} affected person(s)`);
   if (matchedHigh.length) factors.push(`high-risk indicators (${matchedHigh.join(', ')})`);
   if (matchedElevated.length) factors.push(`context signals (${matchedElevated.join(', ')})`);
+  if (completenessWarnings.length) {
+    factors.push(`completeness flags (${completenessWarnings.join(', ')})`);
+  }
 
   let rationale = `Evaluated ${factors.join('; ')}. Assigned ${computedPriority} priority.`;
   let analysisSource = 'Deterministic Rule Engine';
@@ -151,7 +166,7 @@ export async function runEmergencyDetectionAgent(emergency) {
 
   return {
     success: true,
-    status: 'SUCCESS',
+    status: completenessWarnings.length ? 'WARNING' : 'SUCCESS',
     executionTimeMs,
     inputSummary: `${category} at ${locationName} (${affectedPeople} affected, reported ${reportedSeverity})`,
     decision: `Classified as ${computedSeverity} severity / ${computedPriority} priority`,
@@ -164,6 +179,7 @@ export async function runEmergencyDetectionAgent(emergency) {
       requiredSupplies,
       recommendedAction,
       rationale,
+      completenessWarnings,
       analysisSource
     }
   };

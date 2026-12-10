@@ -7,9 +7,11 @@ export const ROLES = {
 export const EMERGENCY_CATEGORIES = [
   'Flood',
   'Fire',
+  'Road Accident',
   'Medical Emergency',
   'Food Shortage',
   'Water Shortage',
+  'Infrastructure Emergency',
   'Other Disaster'
 ];
 

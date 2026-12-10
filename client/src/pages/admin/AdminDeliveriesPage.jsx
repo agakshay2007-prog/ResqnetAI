@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Truck, ArrowRight } from 'lucide-react';
+import { Truck, ArrowRight, XCircle } from 'lucide-react';
 import DashboardLayout from '../../components/DashboardLayout';
 import { StatusBadge } from '../../components/StatusBadges';
 import { LoadingBlock, ErrorBanner, EmptyBlock } from '../../components/StateFeedback';
@@ -85,14 +85,24 @@ export default function AdminDeliveriesPage() {
                       {d.emergency?.title} ({d.destinationName})
                     </div>
                   </div>
-                  {next && (
-                    <button
-                      onClick={() => advanceStatus(d, next)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
-                    >
-                      Mark {next} <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {next && (
+                      <button
+                        onClick={() => advanceStatus(d, next)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
+                      >
+                        Mark {next} <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {['ALLOCATED', 'DISPATCHED', 'IN_TRANSIT'].includes(d.status) && (
+                      <button
+                        onClick={() => advanceStatus(d, 'FAILED')}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-red-950/60 hover:bg-red-900/60 border border-red-500/35 text-red-300 text-xs font-medium"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Report Failed
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid sm:grid-cols-3 gap-3 text-xs text-slate-300 bg-slate-900/60 p-3 rounded-lg border border-slate-800">

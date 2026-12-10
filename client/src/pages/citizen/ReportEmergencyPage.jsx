@@ -9,9 +9,11 @@ import { useAuth } from '../../context/AuthContext';
 const CATEGORIES = [
   'Flood',
   'Fire',
+  'Road Accident',
   'Medical Emergency',
   'Food Shortage',
   'Water Shortage',
+  'Infrastructure Emergency',
   'Other Disaster'
 ];
 

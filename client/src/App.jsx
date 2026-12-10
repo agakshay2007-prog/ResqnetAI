@@ -8,6 +8,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import ProfilePage from './pages/ProfilePage';
 
 import CitizenDashboard from './pages/citizen/CitizenDashboard';
 import ReportEmergencyPage from './pages/citizen/ReportEmergencyPage';
@@ -23,6 +24,7 @@ import AdminVehiclesPage from './pages/admin/AdminVehiclesPage';
 import AdminAgentsPage from './pages/admin/AdminAgentsPage';
 import AdminDeliveriesPage from './pages/admin/AdminDeliveriesPage';
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage';
+import AdminUsersPage from './pages/admin/AdminUsersPage';
 
 import WarehouseDashboard from './pages/warehouse/WarehouseDashboard';
 import WarehouseInventoryPage from './pages/warehouse/WarehouseInventoryPage';
@@ -144,6 +146,22 @@ export default function App() {
                 element={
                   <ProtectedRoute allowedRoles={['ADMIN']}>
                     <AdminAnalyticsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/users"
+                element={
+                  <ProtectedRoute allowedRoles={['ADMIN']}>
+                    <AdminUsersPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute allowedRoles={['CITIZEN', 'ADMIN', 'WAREHOUSE_MANAGER']}>
+                    <ProfilePage />
                   </ProtectedRoute>
                 }
               />

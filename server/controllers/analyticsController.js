@@ -10,13 +10,16 @@ export async function getDashboardAnalytics(req, res, next) {
   try {
     const [
       totalEmergencies,
+      activeEmergencies,
       criticalEmergencies,
+      resolvedEmergencies,
       pendingRequests,
       activeDeliveries,
       deliveredCount,
       availableVehicles,
       totalVehicles,
       warehousesCount,
+      operationalWarehouses,
       inventoryDocs,
       categoryBreakdown,
       severityBreakdown,
@@ -24,13 +27,18 @@ export async function getDashboardAnalytics(req, res, next) {
       recentEvents
     ] = await Promise.all([
       Emergency.countDocuments(),
+      Emergency.countDocuments({
+        status: { $in: ['PENDING', 'ANALYZING', 'APPROVED', 'ALLOCATED', 'DISPATCHED', 'IN_TRANSIT'] }
+      }),
       Emergency.countDocuments({ priority: 'CRITICAL' }),
+      Emergency.countDocuments({ status: 'DELIVERED' }),
       Emergency.countDocuments({ status: { $in: ['PENDING', 'ANALYZING', 'APPROVED'] } }),
       ReliefOrder.countDocuments({ status: { $in: ['ALLOCATED', 'DISPATCHED', 'IN_TRANSIT'] } }),
       ReliefOrder.countDocuments({ status: 'DELIVERED' }),
       Vehicle.countDocuments({ isAvailable: true, assignmentStatus: 'AVAILABLE' }),
       Vehicle.countDocuments(),
       Warehouse.countDocuments(),
+      Warehouse.countDocuments({ status: 'OPERATIONAL' }),
       Inventory.find().populate('warehouse', 'name code').lean(),
       Emergency.aggregate([{ $group: { _id: '$category', count: { $sum: 1 } } }]),
       Emergency.aggregate([{ $group: { _id: '$priority', count: { $sum: 1 } } }]),
@@ -62,13 +70,16 @@ export async function getDashboardAnalytics(req, res, next) {
     res.json({
       kpis: {
         totalEmergencies,
+        activeEmergencies,
         criticalEmergencies,
+        resolvedEmergencies,
         pendingRequests,
         activeDeliveries,
         deliveredCount,
         availableVehicles,
         totalVehicles,
         warehousesCount,
+        operationalWarehouses,
         totalAvailableSupplies,
         lowStockCount: lowStockAlerts.length
       },

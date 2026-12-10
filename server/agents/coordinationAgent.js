@@ -1,10 +1,12 @@
 import crypto from 'crypto';
 import Emergency from '../models/Emergency.js';
 import Inventory from '../models/Inventory.js';
+import InventoryTransaction from '../models/InventoryTransaction.js';
 import Vehicle from '../models/Vehicle.js';
 import ReliefOrder from '../models/ReliefOrder.js';
 import AgentExecution from '../models/AgentExecution.js';
 import Notification from '../models/Notification.js';
+import { emitToRooms } from '../utils/realtime.js';
 import { runEmergencyDetectionAgent } from './emergencyDetectionAgent.js';
 import { runSupplyManagementAgent } from './supplyManagementAgent.js';
 import { runRouteIntelligenceAgent } from './routeIntelligenceAgent.js';
@@ -26,10 +28,17 @@ async function recordAgentLog({ workflowRunId, emergencyId, reliefOrderId = null
   });
 }
 
-function emitUpdate(io, event, payload) {
-  if (io) {
-    io.emit(event, payload);
-  }
+function emitAuthorizedWorkflowUpdate(io, event, { emergency, warehouseId = null, payload }) {
+  emitToRooms(
+    io,
+    {
+      roles: ['ADMIN'],
+      userIds: emergency?.reportedBy ? [emergency.reportedBy] : [],
+      warehouseIds: warehouseId ? [warehouseId] : []
+    },
+    event,
+    payload
+  );
 }
 
 const DEFAULT_LOCK_TIMEOUT_MS = 60_000;
@@ -248,7 +257,15 @@ export async function runCoordinationWorkflow({ emergencyId, triggeredByUser, io
       if (!updatedInv) {
         throw new Error(`Concurrent inventory change prevented deduction for ${resv.item}`);
       }
-      deductedInventory.push({ inventoryId: resv.inventoryId, quantity: resv.quantity });
+      deductedInventory.push({
+        inventoryId: resv.inventoryId,
+        warehouseId: selectedWarehouse._id,
+        itemName: resv.item,
+        unit: resv.unit || 'units',
+        quantity: resv.quantity,
+        quantityBefore: updatedInv.quantity + resv.quantity,
+        quantityAfter: updatedInv.quantity
+      });
     }
 
     const selectedRoute = routeRes.output.selectedRoute;
@@ -357,16 +374,49 @@ export async function runCoordinationWorkflow({ emergencyId, triggeredByUser, io
       }
     ]);
 
+    // Record inventory allocation transaction audit trail
+    if (deductedInventory.length > 0) {
+      await InventoryTransaction.insertMany(
+        deductedInventory.map((d) => ({
+          warehouse: d.warehouseId,
+          inventory: d.inventoryId,
+          itemName: d.itemName,
+          type: 'ALLOCATION',
+          quantityBefore: d.quantityBefore,
+          delta: -d.quantity,
+          quantityAfter: d.quantityAfter,
+          unit: d.unit,
+          emergency: emergency._id,
+          reliefOrder: reliefOrder._id,
+          performedBy: triggeredByUser?._id || null,
+          note: `Allocated to ${reliefOrder.orderNumber} (${emergency.locationName})`
+        }))
+      );
+    }
+
     const populatedOrder = await ReliefOrder.findById(reliefOrder._id)
       .populate('warehouse', 'name code locationName coordinates')
       .populate('vehicle', 'vehicleId name type capacityUnits assignmentStatus')
       .populate('emergency', 'title category priority severity locationName status');
 
-    emitUpdate(io, 'workflow:completed', {
-      workflowRunId,
+    emitAuthorizedWorkflowUpdate(io, 'workflow:completed', {
       emergency,
-      reliefOrder: populatedOrder,
-      logs
+      warehouseId: selectedWarehouse._id,
+      payload: {
+        workflowRunId,
+        emergency,
+        reliefOrder: populatedOrder,
+        logs
+      }
+    });
+    emitToRooms(
+      io,
+      { roles: ['ADMIN'], warehouseIds: [selectedWarehouse._id] },
+      'inventory:updated',
+      { warehouseId: selectedWarehouse._id }
+    );
+    emitToRooms(io, { roles: ['ADMIN', 'WAREHOUSE_MANAGER'] }, 'vehicle:updated', {
+      vehicleId: claimedVehicleId
     });
 
     return {
@@ -379,7 +429,26 @@ export async function runCoordinationWorkflow({ emergencyId, triggeredByUser, io
   } catch (err) {
     // Rollback any inventory or vehicle mutations if an unexpected error occurs mid-commit
     for (const inv of deductedInventory) {
-      await Inventory.findByIdAndUpdate(inv.inventoryId, { $inc: { quantity: inv.quantity } });
+      const restored = await Inventory.findByIdAndUpdate(
+        inv.inventoryId,
+        { $inc: { quantity: inv.quantity } },
+        { new: true }
+      );
+      if (restored) {
+        await InventoryTransaction.create({
+          warehouse: inv.warehouseId,
+          inventory: inv.inventoryId,
+          itemName: inv.itemName,
+          type: 'ROLLBACK',
+          quantityBefore: restored.quantity - inv.quantity,
+          delta: inv.quantity,
+          quantityAfter: restored.quantity,
+          unit: inv.unit,
+          emergency: emergency._id,
+          performedBy: triggeredByUser?._id || null,
+          note: `Compensating rollback after workflow failure: ${err.message}`
+        });
+      }
     }
     if (claimedVehicleId) {
       await Vehicle.findByIdAndUpdate(claimedVehicleId, {
@@ -448,12 +517,15 @@ async function handleWorkflowFailure({
     type: 'CRITICAL'
   });
 
-  emitUpdate(io, 'workflow:failed', {
-    workflowRunId,
+  emitAuthorizedWorkflowUpdate(io, 'workflow:failed', {
     emergency,
-    failedStage,
-    reason,
-    logs
+    payload: {
+      workflowRunId,
+      emergency,
+      failedStage,
+      reason,
+      logs
+    }
   });
 
   return {

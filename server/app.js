@@ -15,6 +15,7 @@ import analyticsRoutes from './routes/analyticsRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { buildCorsOptions } from './config/cors.js';
+import { sanitizeNoSql, createRateLimiter } from './middleware/security.js';
 
 export function createApp({ io = null, dbMode = 'unknown' } = {}) {
   const app = express();
@@ -24,6 +25,15 @@ export function createApp({ io = null, dbMode = 'unknown' } = {}) {
   app.use(cors(buildCorsOptions()));
 
   app.use(express.json({ limit: '1mb' }));
+  app.use(sanitizeNoSql);
+  app.use(
+    '/api',
+    createRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      max: 600,
+      message: 'API rate limit exceeded. Please wait before sending more requests.'
+    })
+  );
   if (process.env.NODE_ENV === 'production') {
     app.use(morgan('combined'));
   } else if (process.env.NODE_ENV !== 'test') {

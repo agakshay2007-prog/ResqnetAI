@@ -10,6 +10,8 @@ export default function MyRequestsPage() {
   const [emergencies, setEmergencies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
 
   const loadRequests = useCallback(async () => {
     setError('');
@@ -42,6 +44,27 @@ export default function MyRequestsPage() {
       }
     >
       <ErrorBanner message={error} onRetry={loadRequests} />
+      {!loading && emergencies.length > 0 && (
+        <div className="flex flex-wrap gap-3 items-center">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by title, zone, or category..."
+            className="px-3.5 py-2 rounded-lg bg-[#0B1120] border border-slate-800 text-xs text-white w-full sm:w-64"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-3 py-2 rounded-lg bg-[#0B1120] border border-slate-800 text-xs text-white"
+          >
+            <option value="">All Statuses</option>
+            {['PENDING', 'ANALYZING', 'APPROVED', 'ALLOCATED', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED', 'FAILED', 'REJECTED'].map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+      )}
       {loading ? (
         <LoadingBlock label="Loading your emergency requests..." />
       ) : emergencies.length === 0 ? (
@@ -59,7 +82,18 @@ export default function MyRequestsPage() {
         />
       ) : (
         <div className="space-y-4">
-          {emergencies.map((em) => (
+          {emergencies
+            .filter((em) => {
+              const matchStatus = !statusFilter || em.status === statusFilter;
+              const q = search.trim().toLowerCase();
+              const matchSearch =
+                !q ||
+                em.title.toLowerCase().includes(q) ||
+                em.locationName.toLowerCase().includes(q) ||
+                em.category.toLowerCase().includes(q);
+              return matchStatus && matchSearch;
+            })
+            .map((em) => (
             <div key={em._id} className="rounded-xl bg-[#0B1120] border border-slate-800 p-5 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

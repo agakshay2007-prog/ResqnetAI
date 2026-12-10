@@ -58,6 +58,39 @@ export async function getMe(req, res) {
   res.json({ user: req.user });
 }
 
+export async function updateProfile(req, res, next) {
+  try {
+    const { name, phone, location, currentPassword, newPassword } = req.body;
+    const user = await User.findById(req.user._id)
+      .select('+password')
+      .populate('assignedWarehouse', 'name code locationName');
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found.' });
+    }
+
+    if (name !== undefined) user.name = name.trim();
+    if (phone !== undefined) user.phone = phone.trim();
+    if (location !== undefined) user.location = location.trim();
+
+    if (newPassword) {
+      if (!currentPassword) {
+        return res.status(400).json({ message: 'Current password is required to set a new password.' });
+      }
+      const matches = await user.comparePassword(currentPassword);
+      if (!matches) {
+        return res.status(401).json({ message: 'Current password is incorrect.' });
+      }
+      user.password = newPassword;
+    }
+
+    await user.save();
+    res.json({ user: user.toJSON() });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getAllUsers(req, res, next) {
   try {
     const users = await User.find()

@@ -1,5 +1,6 @@
 import AgentExecution from '../models/AgentExecution.js';
 import { runCoordinationWorkflow } from '../agents/coordinationAgent.js';
+import { emitToRooms } from '../utils/realtime.js';
 import {
   getSimulatedRoadConditions,
   updateSimulatedRoadCondition
@@ -99,7 +100,7 @@ export async function setRoadCondition(req, res, next) {
   try {
     const { corridor, condition } = req.body;
     const updated = updateSimulatedRoadCondition(corridor, condition);
-    req.io?.emit('roads:updated', updated);
+    emitToRooms(req.io, { roles: ['ADMIN'] }, 'roads:updated', updated);
     res.json(updated);
   } catch (err) {
     err.statusCode = 400;

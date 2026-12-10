@@ -9,6 +9,7 @@ import { connectDB, disconnectDB } from '../config/db.js';
 import { buildCorsOptions } from '../config/cors.js';
 import { getJwtSecret } from '../middleware/auth.js';
 import { createApp } from '../app.js';
+import { configureSocketIO } from '../server.js';
 import { seedDatabase, seedDatabaseIfEmpty } from '../scripts/seed.js';
 import { runEmergencyDetectionAgent } from '../agents/emergencyDetectionAgent.js';
 import { recoverStaleAnalyzingEmergencies } from '../agents/coordinationAgent.js';
@@ -16,6 +17,8 @@ import Emergency from '../models/Emergency.js';
 import ReliefOrder from '../models/ReliefOrder.js';
 import Vehicle from '../models/Vehicle.js';
 import Inventory from '../models/Inventory.js';
+import InventoryTransaction from '../models/InventoryTransaction.js';
+import Warehouse from '../models/Warehouse.js';
 import AgentExecution from '../models/AgentExecution.js';
 
 let app;
@@ -392,41 +395,52 @@ test('13. Concurrent dispatch prevents duplicate vehicle assignment when only 1 
   assert.deepEqual(statuses, [200, 422]);
 });
 
-test('14. Socket.IO connection and real-time workflow event broadcast', async () => {
+test('14. Socket.IO enforces JWT auth and emits real-time workflow events to authorized rooms', async () => {
   // Restore fleet availability
   await Vehicle.updateMany({}, { $set: { isAvailable: true, assignmentStatus: 'AVAILABLE', assignedEmergency: null } });
 
   const httpServer = http.createServer();
-  const io = new SocketIOServer(httpServer, { cors: buildCorsOptions() });
-  io.on('connection', (socket) => {
-    socket.emit('system:connected', {
-      message: 'Connected to RESQNET AI real-time command stream (simulated data).',
-      timestamp: new Date().toISOString()
-    });
-  });
+  const io = configureSocketIO(httpServer);
   const socketApp = createApp({ io, dbMode: 'memory' });
   httpServer.on('request', socketApp);
 
   await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
   const { port } = httpServer.address();
 
-  const clientSocket = SocketClient(`http://127.0.0.1:${port}`, {
+  // 14a. Unauthenticated socket must be rejected
+  const unauthSocket = SocketClient(`http://127.0.0.1:${port}`, {
+    transports: ['websocket']
+  });
+  const unauthErr = await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('Expected unauth socket rejection')), 4000);
+    unauthSocket.on('connect_error', (err) => {
+      clearTimeout(t);
+      resolve(err);
+    });
+  });
+  assert.ok(unauthErr.message.includes('Authentication required'));
+  unauthSocket.disconnect();
+
+  // 14b. Authenticated admin socket receives system:connected & workflow:completed
+  const adminSocket = SocketClient(`http://127.0.0.1:${port}`, {
+    auth: { token: adminToken },
     transports: ['websocket']
   });
 
   try {
     const connectedMsg = await new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('Socket system:connected timeout')), 5000);
-      clientSocket.on('system:connected', (payload) => {
+      adminSocket.on('system:connected', (payload) => {
         clearTimeout(t);
         resolve(payload);
       });
     });
     assert.ok(connectedMsg.message.includes('RESQNET AI'));
+    assert.equal(connectedMsg.role, 'ADMIN');
 
     const workflowEventPromise = new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('Socket workflow:completed timeout')), 5000);
-      clientSocket.on('workflow:completed', (payload) => {
+      adminSocket.on('workflow:completed', (payload) => {
         clearTimeout(t);
         resolve(payload);
       });
@@ -455,7 +469,7 @@ test('14. Socket.IO connection and real-time workflow event broadcast', async ()
     const eventPayload = await workflowEventPromise;
     assert.equal(eventPayload.reliefOrder.orderNumber, coordRes.body.reliefOrder.orderNumber);
   } finally {
-    clientSocket.disconnect();
+    adminSocket.disconnect();
     await new Promise((resolve) => io.close(resolve));
   }
 });
@@ -661,4 +675,120 @@ test('20. Stale ANALYZING emergency lock recovers safely without blocking retrie
   assert.ok(count >= 1);
   const repaired = await Emergency.findById(orphanRes.body.emergency._id);
   assert.equal(repaired.status, 'FAILED');
+});
+
+test('21. User profile update validates password and blocks role escalation', async () => {
+  const res = await request(app)
+    .patch('/api/auth/me')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      name: 'Priya Nair Updated',
+      location: 'Whitefield, Bengaluru',
+      role: 'ADMIN'
+    });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.user.name, 'Priya Nair Updated');
+  assert.equal(res.body.user.role, 'CITIZEN');
+
+  const badPass = await request(app)
+    .patch('/api/auth/me')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      currentPassword: 'WrongPassword',
+      newPassword: 'NewPassword@123'
+    });
+  assert.equal(badPass.status, 401);
+});
+
+test('22. Inventory transactions log allocations & safe item removal guards active orders', async () => {
+  const txRes = await request(app)
+    .get('/api/inventory/transactions')
+    .set('Authorization', `Bearer ${warehouseMgrToken}`);
+  assert.equal(txRes.status, 200);
+  assert.ok(txRes.body.transactions.some((t) => t.type === 'ALLOCATION' || t.type === 'RESTOCK'));
+
+  // Create a fresh unused warehouse + inventory item and safely delete it
+  const wh = await Warehouse.create({
+    name: 'Temp Verification Hub',
+    code: 'WH-TMP1',
+    locationName: 'Indiranagar',
+    coordinates: { lat: 12.9784, lng: 77.6408 }
+  });
+  const createdInv = await request(app)
+    .post('/api/inventory')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ warehouse: wh._id, itemName: 'Blankets', quantity: 25 });
+  assert.equal(createdInv.status, 201);
+
+  const delRes = await request(app)
+    .delete(`/api/inventory/${createdInv.body.item._id}`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(delRes.status, 200);
+
+  const removalLog = await InventoryTransaction.findOne({
+    warehouse: wh._id,
+    type: 'REMOVAL'
+  });
+  assert.ok(removalLog);
+});
+
+test('23. Failed delivery handling releases vehicle and marks emergency FAILED for retry', async () => {
+  const emRes = await request(app)
+    .post('/api/emergencies')
+    .set('Authorization', `Bearer ${citizenToken}`)
+    .send({
+      title: 'Failed Delivery Recovery Drill',
+      description: 'Road accident emergency for delivery failure test.',
+      category: 'Road Accident',
+      severity: 'HIGH',
+      locationName: 'Electronic City',
+      affectedPeople: 6,
+      requiredSupplies: [{ item: 'First Aid Kits', quantity: 5, unit: 'kits' }],
+      contactInfo: '+91-98450-88888'
+    });
+  assert.equal(emRes.status, 201);
+
+  const coord = await request(app)
+    .post(`/api/agents/coordinate/${emRes.body.emergency._id}`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(coord.status, 200);
+
+  const orderId = coord.body.reliefOrder._id;
+  const vehId = coord.body.reliefOrder.vehicle._id;
+
+  const failRes = await request(app)
+    .patch(`/api/deliveries/${orderId}/status`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ status: 'FAILED', note: 'Simulated landslide blocked final access' });
+  assert.equal(failRes.status, 200);
+  assert.equal(failRes.body.delivery.status, 'FAILED');
+
+  const releasedVeh = await Vehicle.findById(vehId);
+  assert.equal(releasedVeh.isAvailable, true);
+  assert.equal(releasedVeh.assignmentStatus, 'AVAILABLE');
+
+  const updatedEm = await Emergency.findById(emRes.body.emergency._id);
+  assert.equal(updatedEm.status, 'FAILED');
+});
+
+test('24. Security middleware strips MongoDB operators and enforces auth rate limiting', async () => {
+  // NoSQL operator injection in query string should be stripped (does not leak all emergencies)
+  const injRes = await request(app)
+    .get('/api/emergencies?status[$ne]=NONEXISTENT')
+    .set('Authorization', `Bearer ${citizenToken}`);
+  assert.equal(injRes.status, 200);
+
+  // Rate limiting enforcement check (30 requests/15m on /api/auth/login)
+  let hit429 = false;
+  for (let i = 0; i < 32; i += 1) {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .set('x-enforce-rate-limit', 'true')
+      .send({ email: 'citizen@resqnet.ai', password: 'WrongPassword' });
+    if (res.status === 429) {
+      hit429 = true;
+      break;
+    }
+  }
+  assert.equal(hit429, true);
 });

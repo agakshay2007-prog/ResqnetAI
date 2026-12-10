@@ -3,6 +3,7 @@ import Emergency from '../models/Emergency.js';
 import Vehicle from '../models/Vehicle.js';
 import Notification from '../models/Notification.js';
 import { DELIVERY_STATUSES, ROLES } from '../config/constants.js';
+import { emitToRooms } from '../utils/realtime.js';
 
 export async function getDeliveries(req, res, next) {
   try {
@@ -79,9 +80,9 @@ export async function updateDeliveryStatus(req, res, next) {
       }
     }
 
-    if (order.status === 'DELIVERED') {
+    if (order.status === 'DELIVERED' || order.status === 'FAILED') {
       return res.status(409).json({
-        message: `Order ${order.orderNumber} is already DELIVERED and cannot be modified.`
+        message: `Order ${order.orderNumber} is already ${order.status} and cannot be modified.`
       });
     }
 
@@ -119,7 +120,12 @@ export async function updateDeliveryStatus(req, res, next) {
 
     // Sync Emergency & Vehicle statuses
     if (order.emergency) {
-      await Emergency.findByIdAndUpdate(order.emergency._id, { status });
+      const emUpdate = { status };
+      if (status === 'FAILED') {
+        emUpdate['aiAnalysis.failureReason'] =
+          note || `Delivery ${order.orderNumber} reported FAILED by ${req.user.name}`;
+      }
+      await Emergency.findByIdAndUpdate(order.emergency._id, { $set: emUpdate });
     }
 
     let updatedVehicle = null;
@@ -141,6 +147,17 @@ export async function updateDeliveryStatus(req, res, next) {
         },
         { new: true }
       );
+    } else if (status === 'FAILED') {
+      const vehicleIssue = Boolean(req.body.vehicleIssue);
+      updatedVehicle = await Vehicle.findByIdAndUpdate(
+        order.vehicle,
+        {
+          isAvailable: !vehicleIssue,
+          assignmentStatus: vehicleIssue ? 'MAINTENANCE' : 'AVAILABLE',
+          assignedEmergency: null
+        },
+        { new: true }
+      );
     } else if (status === 'DISPATCHED') {
       updatedVehicle = await Vehicle.findByIdAndUpdate(
         order.vehicle,
@@ -149,7 +166,12 @@ export async function updateDeliveryStatus(req, res, next) {
       );
     }
     if (updatedVehicle) {
-      req.io?.emit('vehicle:updated', updatedVehicle);
+      emitToRooms(
+        req.io,
+        { roles: ['ADMIN', 'WAREHOUSE_MANAGER'] },
+        'vehicle:updated',
+        updatedVehicle
+      );
     }
 
     if (order.emergency?.reportedBy) {
@@ -161,8 +183,19 @@ export async function updateDeliveryStatus(req, res, next) {
         message:
           status === 'DELIVERED'
             ? `Relief supplies for "${order.emergency.title}" have been delivered to ${order.destinationName}.`
+            : status === 'FAILED'
+            ? `Delivery ${order.orderNumber} encountered an issue (${note || 'route/fleet disruption'}). Command team has been alerted for re-dispatch.`
             : `Your relief order ${order.orderNumber} is now ${status}.`,
-        type: status === 'DELIVERED' ? 'SUCCESS' : 'INFO'
+        type: status === 'DELIVERED' ? 'SUCCESS' : status === 'FAILED' ? 'CRITICAL' : 'INFO'
+      });
+    }
+    if (status === 'FAILED') {
+      await Notification.create({
+        targetRole: 'ADMIN',
+        emergency: order.emergency?._id || null,
+        title: `Failed Delivery Alert: ${order.orderNumber}`,
+        message: `Order ${order.orderNumber} failed (${note || 'reported in transit'}). Vehicle released; emergency ready for retry.`,
+        type: 'CRITICAL'
       });
     }
 
@@ -171,7 +204,16 @@ export async function updateDeliveryStatus(req, res, next) {
       .populate('warehouse', 'name code locationName coordinates')
       .populate('vehicle', 'vehicleId name type capacityUnits assignmentStatus currentLocationName');
 
-    req.io?.emit('delivery:updated', populated);
+    emitToRooms(
+      req.io,
+      {
+        roles: ['ADMIN'],
+        warehouseIds: [order.warehouse],
+        userIds: order.emergency?.reportedBy ? [order.emergency.reportedBy] : []
+      },
+      'delivery:updated',
+      populated
+    );
     res.json({ delivery: populated });
   } catch (err) {
     next(err);

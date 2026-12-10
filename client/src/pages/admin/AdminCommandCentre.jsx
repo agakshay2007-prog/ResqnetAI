@@ -157,34 +157,45 @@ export default function AdminCommandCentre() {
       }
     >
       <ErrorBanner message={loadError} onRetry={loadAll} />
-      {/* Top 6 KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5">
-        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-4">
+      {/* Top Operational KPIs */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
+        <div className="rounded-xl bg-[#0B1120] border border-slate-800 p-3.5">
           <div className="text-[11px] text-slate-400">Total Emergencies</div>
-          <div className="text-2xl font-bold text-white mt-1">{kpis.totalEmergencies ?? '—'}</div>
+          <div className="text-xl font-bold text-white mt-1">{kpis.totalEmergencies ?? '—'}</div>
         </div>
-        <div className="rounded-xl bg-[#0B1120] border border-red-500/30 p-4">
-          <div className="text-[11px] text-red-300">Critical Emergencies</div>
-          <div className="text-2xl font-bold text-red-400 mt-1">{kpis.criticalEmergencies ?? '—'}</div>
+        <div className="rounded-xl bg-[#0B1120] border border-amber-500/30 p-3.5">
+          <div className="text-[11px] text-amber-300">Active</div>
+          <div className="text-xl font-bold text-amber-300 mt-1">{kpis.activeEmergencies ?? '—'}</div>
         </div>
-        <div className="rounded-xl bg-[#0B1120] border border-orange-500/30 p-4">
-          <div className="text-[11px] text-orange-300">Pending Requests</div>
-          <div className="text-2xl font-bold text-orange-400 mt-1">{kpis.pendingRequests ?? '—'}</div>
+        <div className="rounded-xl bg-[#0B1120] border border-red-500/30 p-3.5">
+          <div className="text-[11px] text-red-300">Critical</div>
+          <div className="text-xl font-bold text-red-400 mt-1">{kpis.criticalEmergencies ?? '—'}</div>
         </div>
-        <div className="rounded-xl bg-[#0B1120] border border-cyan-500/30 p-4">
-          <div className="text-[11px] text-cyan-300">Active Deliveries</div>
-          <div className="text-2xl font-bold text-cyan-300 mt-1">{kpis.activeDeliveries ?? '—'}</div>
+        <div className="rounded-xl bg-[#0B1120] border border-emerald-500/30 p-3.5">
+          <div className="text-[11px] text-emerald-300">Resolved</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">{kpis.resolvedEmergencies ?? '—'}</div>
         </div>
-        <div className="rounded-xl bg-[#0B1120] border border-emerald-500/30 p-4">
-          <div className="text-[11px] text-emerald-300">Available Vehicles</div>
-          <div className="text-2xl font-bold text-emerald-300 mt-1">
+        <div className="rounded-xl bg-[#0B1120] border border-blue-500/30 p-3.5">
+          <div className="text-[11px] text-blue-300">Warehouses</div>
+          <div className="text-xl font-bold text-blue-300 mt-1">
+            {kpis.operationalWarehouses ?? '—'}
+            <span className="text-xs text-slate-500 font-normal"> / {kpis.warehousesCount ?? '—'}</span>
+          </div>
+        </div>
+        <div className="rounded-xl bg-[#0B1120] border border-cyan-500/30 p-3.5">
+          <div className="text-[11px] text-cyan-300">Active Dispatches</div>
+          <div className="text-xl font-bold text-cyan-300 mt-1">{kpis.activeDeliveries ?? '—'}</div>
+        </div>
+        <div className="rounded-xl bg-[#0B1120] border border-emerald-500/30 p-3.5">
+          <div className="text-[11px] text-emerald-300">Vehicles Ready</div>
+          <div className="text-xl font-bold text-emerald-300 mt-1">
             {kpis.availableVehicles ?? '—'}
             <span className="text-xs text-slate-500 font-normal"> / {kpis.totalVehicles ?? '—'}</span>
           </div>
         </div>
-        <div className="rounded-xl bg-[#0B1120] border border-blue-500/30 p-4">
+        <div className="rounded-xl bg-[#0B1120] border border-blue-500/30 p-3.5">
           <div className="text-[11px] text-blue-300">Available Supplies</div>
-          <div className="text-2xl font-bold text-blue-300 mt-1">{kpis.totalAvailableSupplies ?? '—'}</div>
+          <div className="text-xl font-bold text-blue-300 mt-1">{kpis.totalAvailableSupplies ?? '—'}</div>
         </div>
       </div>
 

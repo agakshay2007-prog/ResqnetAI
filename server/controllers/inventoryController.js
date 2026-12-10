@@ -1,5 +1,8 @@
 import Inventory from '../models/Inventory.js';
+import InventoryTransaction from '../models/InventoryTransaction.js';
+import ReliefOrder from '../models/ReliefOrder.js';
 import { ROLES, SUPPLY_UNITS } from '../config/constants.js';
+import { emitToRooms } from '../utils/realtime.js';
 
 const ITEM_CATEGORIES = {
   'Drinking Water': 'Hydration',
@@ -12,7 +15,7 @@ const ITEM_CATEGORIES = {
 export async function getInventory(req, res, next) {
   try {
     const filter = {};
-    if (req.query.warehouseId) {
+    if (req.query.warehouseId && typeof req.query.warehouseId === 'string') {
       filter.warehouse = req.query.warehouseId;
     } else if (req.user.role === ROLES.WAREHOUSE_MANAGER && req.user.assignedWarehouse) {
       filter.warehouse = req.user.assignedWarehouse._id || req.user.assignedWarehouse;
@@ -24,6 +27,30 @@ export async function getInventory(req, res, next) {
       .sort({ itemName: 1 });
 
     res.json({ inventory: items });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getInventoryTransactions(req, res, next) {
+  try {
+    const filter = {};
+    if (req.user.role === ROLES.WAREHOUSE_MANAGER && req.user.assignedWarehouse) {
+      filter.warehouse = req.user.assignedWarehouse._id || req.user.assignedWarehouse;
+    } else if (req.query.warehouseId && typeof req.query.warehouseId === 'string') {
+      filter.warehouse = req.query.warehouseId;
+    }
+
+    const limit = Math.min(Number(req.query.limit) || 60, 200);
+    const transactions = await InventoryTransaction.find(filter)
+      .populate('warehouse', 'name code locationName')
+      .populate('performedBy', 'name role')
+      .populate('reliefOrder', 'orderNumber status')
+      .populate('emergency', 'title locationName')
+      .sort({ createdAt: -1 })
+      .limit(limit);
+
+    res.json({ transactions });
   } catch (err) {
     next(err);
   }
@@ -42,12 +69,16 @@ export async function upsertInventoryItem(req, res, next) {
       }
     }
 
+    const existing = await Inventory.findOne({ warehouse, itemName }).lean();
+    const quantityBefore = existing ? existing.quantity : 0;
+    const quantityAfter = Number(quantity);
+
     const item = await Inventory.findOneAndUpdate(
       { warehouse, itemName },
       {
         $set: {
           category: ITEM_CATEGORIES[itemName] || 'Medical',
-          quantity: Number(quantity),
+          quantity: quantityAfter,
           unit: SUPPLY_UNITS[itemName] || 'units',
           minThreshold: minThreshold !== undefined ? Number(minThreshold) : 50,
           lastUpdatedBy: req.user._id
@@ -58,7 +89,25 @@ export async function upsertInventoryItem(req, res, next) {
       .populate('warehouse', 'name code locationName')
       .populate('lastUpdatedBy', 'name role');
 
-    req.io?.emit('inventory:updated', item);
+    await InventoryTransaction.create({
+      warehouse,
+      inventory: item._id,
+      itemName,
+      type: quantityAfter >= quantityBefore ? 'RESTOCK' : 'ADJUSTMENT',
+      quantityBefore,
+      delta: quantityAfter - quantityBefore,
+      quantityAfter,
+      unit: item.unit,
+      performedBy: req.user._id,
+      note: existing ? 'Inventory level set via warehouse console' : 'New supply item registered'
+    });
+
+    emitToRooms(
+      req.io,
+      { roles: ['ADMIN'], warehouseIds: [warehouse] },
+      'inventory:updated',
+      item
+    );
     res.status(201).json({ item });
   } catch (err) {
     next(err);
@@ -91,7 +140,9 @@ export async function updateInventory(req, res, next) {
       updateMeta.minThreshold = parsedMin;
     }
 
+    const quantityBefore = existing.quantity;
     let populated;
+
     if (quantity !== undefined) {
       const newQuantity = Number(quantity);
       if (Number.isNaN(newQuantity) || newQuantity < 0) {
@@ -134,8 +185,82 @@ export async function updateInventory(req, res, next) {
         .populate('lastUpdatedBy', 'name role');
     }
 
-    req.io?.emit('inventory:updated', populated);
+    const actualDelta = populated.quantity - quantityBefore;
+    if (actualDelta !== 0) {
+      await InventoryTransaction.create({
+        warehouse: existing.warehouse,
+        inventory: existing._id,
+        itemName: existing.itemName,
+        type: actualDelta > 0 ? 'RESTOCK' : 'ADJUSTMENT',
+        quantityBefore,
+        delta: actualDelta,
+        quantityAfter: populated.quantity,
+        unit: existing.unit,
+        performedBy: req.user._id,
+        note: actualDelta > 0 ? 'Manual stock replenishment' : 'Manual stock adjustment'
+      });
+    }
+
+    emitToRooms(
+      req.io,
+      { roles: ['ADMIN'], warehouseIds: [existing.warehouse] },
+      'inventory:updated',
+      populated
+    );
     res.json({ item: populated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteInventoryItem(req, res, next) {
+  try {
+    const existing = await Inventory.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Inventory record not found.' });
+    }
+
+    if (req.user.role === ROLES.WAREHOUSE_MANAGER) {
+      const assignedId = String(req.user.assignedWarehouse?._id || req.user.assignedWarehouse || '');
+      if (!assignedId || assignedId !== String(existing.warehouse)) {
+        return res.status(403).json({
+          message: 'Access denied. You can only remove inventory from your assigned warehouse.'
+        });
+      }
+    }
+
+    const activeOrders = await ReliefOrder.countDocuments({
+      warehouse: existing.warehouse,
+      status: { $in: ['ALLOCATED', 'DISPATCHED', 'IN_TRANSIT'] },
+      'allocatedSupplies.item': existing.itemName
+    });
+    if (activeOrders > 0) {
+      return res.status(409).json({
+        message: `Cannot remove ${existing.itemName}: ${activeOrders} active relief order(s) reference this item.`
+      });
+    }
+
+    await Inventory.findByIdAndDelete(existing._id);
+    await InventoryTransaction.create({
+      warehouse: existing.warehouse,
+      inventory: existing._id,
+      itemName: existing.itemName,
+      type: 'REMOVAL',
+      quantityBefore: existing.quantity,
+      delta: -existing.quantity,
+      quantityAfter: 0,
+      unit: existing.unit,
+      performedBy: req.user._id,
+      note: 'Supply item removed from warehouse inventory'
+    });
+
+    emitToRooms(
+      req.io,
+      { roles: ['ADMIN'], warehouseIds: [existing.warehouse] },
+      'inventory:updated',
+      { deletedId: existing._id, warehouseId: existing.warehouse }
+    );
+    res.json({ message: `${existing.itemName} removed from warehouse inventory.` });
   } catch (err) {
     next(err);
   }
